@@ -344,8 +344,11 @@ int16_t Synthesizer::renderAudio(int inputSample) {
         const float reference = 0.7f * m_audioParameters.levelerTarget
             * m_audioParameters.volume * m_audioParameters.turboVolume;
         v_leveled += reference * m_turboSound.sample(controls);
+    }
 
-        // Soft knee above 75% of full scale instead of hard clipping.
+    // Soft knee above 75% of full scale instead of hard clipping (all engines;
+    // the leveler alone often pushes full-throttle peaks past full scale).
+    {
         const float knee = 0.75f * INT16_MAX;
         const float a = std::abs(v_leveled);
         if (a > knee) {
