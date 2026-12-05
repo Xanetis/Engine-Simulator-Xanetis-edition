@@ -47,6 +47,8 @@ namespace {
 
     class HarnessSimulator : public PistonEngineSimulator {
     public:
+        const Afterfire &afterfire() const { return m_afterfire; }
+
         // Synthesizer::renderAudio() blocks until input is available; only call
         // it when it will not block (no audio thread runs in the harness).
         void renderAudioIfReady() {
@@ -157,6 +159,11 @@ namespace {
                     c.engine->getManifoldPressure() / 1000.0, c.engine->getIntakeFlowRate(),
                     c.sim->getTransmission()->getGear(), c.sim->getVehicle()->getSpeed() * 3.6, c.clutch,
                     boostStatus(c.engine, true).c_str());
+                if (std::getenv("ESAFTER")) {
+                    std::printf("AFTER %.4f heat=%.2f overrun=%d pops=%d\n", c.t,
+                        c.sim->afterfire().getHeat(), (int)c.sim->afterfire().isOverrun(),
+                        c.sim->afterfire().getPopCount());
+                }
             }
             if (c.log && c.t >= nextLog) {
                 std::printf("  t=%6.2f rpm=%7.0f sc=%.3f map=%5.1fkPa afr=%5.2f dynoT=%7.1fNm%s\n", c.t,

@@ -230,6 +230,13 @@ void PistonEngineSimulator::placeAndInitialize() {
 
     m_exhaustFlowStagingBuffer = new double[
         m_engine->getExhaustSystemCount() + 1 + TurboSound::ControlCount];
+
+    // Overrun pops/crackles (Xan & Claude), only if some exhaust asks for them.
+    m_afterfire.initialize(m_engine->getCylinderCount());
+    m_afterfireEnabled = false;
+    for (int i = 0; i < m_engine->getExhaustSystemCount(); ++i) {
+        if (m_engine->getExhaustSystem(i)->getAfterfire() > 0) m_afterfireEnabled = true;
+    }
 }
 
 void PistonEngineSimulator::placeCylinder(int i) {
@@ -381,6 +388,15 @@ void PistonEngineSimulator::writeToSynthesizer() {
 
     const double timestep = getTimestep();
     const int cylinderCount = m_engine->getCylinderCount();
+
+    if (m_afterfireEnabled) {
+        m_afterfire.update(
+            timestep,
+            m_engine->getManifoldPressure() / units::pressure(1.0, units::atm),
+            m_engine->getRpm(),
+            m_engine->getIgnitionModule()->m_enabled);
+    }
+
     for (int i = 0; i < cylinderCount; ++i) {
         Piston *piston = m_engine->getPiston(i);
         CylinderBank *bank = piston->getCylinderBank();
@@ -397,6 +413,14 @@ void PistonEngineSimulator::writeToSynthesizer() {
                 1.0 * (chamber->m_exhaustRunnerAndPrimary.pressure() - units::pressure(1.0, units::atm))
                 + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(1.0, 0.0)
                 + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(-1.0, 0.0));
+
+        if (m_afterfireEnabled) {
+            exhaustFlow += attenuation_3 * 1600 * m_afterfire.sample(
+                i,
+                head->exhaustValveLift(piston->getCylinderIndex()),
+                exhaust->getAfterfire(),
+                timestep);
+        }
 
         const double delayedExhaustPulse =
             m_delayFilters[i].fast_f(exhaustFlow);

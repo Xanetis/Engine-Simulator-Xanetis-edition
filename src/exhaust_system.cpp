@@ -52,6 +52,7 @@ void ExhaustSystem::initialize(const Parameters &params) {
     m_length = params.length;
     m_primaryTubeLength = params.primaryTubeLength;
     m_rasp = params.rasp;
+    m_afterfire = params.afterfire;
 }
 
 void ExhaustSystem::destroy() {

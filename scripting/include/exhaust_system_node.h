@@ -40,6 +40,7 @@ namespace es_script {
             addInput("audio_volume", &m_parameters.audioVolume);
             addInput("velocity_decay", &m_parameters.velocityDecay);
             addInput("rasp", &m_parameters.rasp);
+            addInput("afterfire", &m_parameters.afterfire);
             addInput("impulse_response", &m_impulseResponse, InputTarget::Type::Object);
             addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 

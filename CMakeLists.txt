@@ -47,6 +47,7 @@ set_property(TARGET gtest_main PROPERTY FOLDER "gtest")
 add_library(engine-sim STATIC
     # Source files
     src/audio_buffer.cpp
+    src/afterfire.cpp
     src/camshaft.cpp
     src/crankshaft.cpp
     src/combustion_chamber.cpp
@@ -106,6 +107,7 @@ add_library(engine-sim STATIC
     include/direct_throttle_linkage.h
     include/dynamometer.h
     include/engine.h
+    include/afterfire.h
     include/exhaust_ir_generator.h
     include/exhaust_system.h
     include/feedback_comb_filter.h

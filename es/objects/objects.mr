@@ -568,6 +568,7 @@ private node _exhaust_system => __engine_sim__exhaust_system {
     input impulse_response [impulse_response];
     input forced_induction [forced_induction_channel];
     input rasp [float];
+    input afterfire [float];
     alias output __out [exhaust_system_channel];
 }
 
@@ -583,6 +584,7 @@ public node exhaust_system {
     input impulse_response;
     input forced_induction: no_forced_induction();
     input rasp: 0.0;   // shock steepening of loud pulses, 0..1 (Xan & Claude)
+    input afterfire: 0.0;  // overrun pops / crackles, 0..1 (Xan & Claude)
     alias output __out [_exhaust_system]:
         _exhaust_system(
             length: length,
@@ -594,7 +596,8 @@ public node exhaust_system {
             velocity_decay: velocity_decay,
             impulse_response: impulse_response,
             forced_induction: forced_induction,
-            rasp: rasp
+            rasp: rasp,
+            afterfire: afterfire
         );
 }
 
@@ -728,6 +731,7 @@ public node pipe_impulse_response => __engine_sim__pipe_impulse_response {
 // exhaust_pipe: a complete exhaust system from the same geometry (gas volume,
 // cross-section and outlet restriction follow the pipe, cat and muffler).
 // rasp: shock steepening of loud pulses (open pipes 0.5-0.8, 0 = linear).
+// afterfire: overrun pops and crackles after a pull, 0..1 (0 = off).
 // Use it in place of exhaust_system(...).
 public node exhaust_pipe {
     input length: 3.0 * units.m;
@@ -737,6 +741,7 @@ public node exhaust_pipe {
     input resonator: 0.0;
     input reverb: 0.0;
     input rasp: 0.0;
+    input afterfire: 0.0;
     input audio_volume: 1.0;
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
@@ -766,7 +771,8 @@ public node exhaust_pipe {
                     resonator: resonator,
                     reverb: reverb),
             forced_induction: forced_induction,
-            rasp: rasp
+            rasp: rasp,
+            afterfire: afterfire
         );
 }
 
@@ -775,6 +781,7 @@ public node short_pipe_exhaust {
     input length: 0.6 * units.m;
     input diameter: 2.5 * units.inch;
     input rasp: 0.8;
+    input afterfire: 0.0;
     input audio_volume: 1.0;
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
@@ -782,6 +789,7 @@ public node short_pipe_exhaust {
     alias output __out:
         exhaust_pipe(
             length: length, diameter: diameter, muffler: 0.0, cat: 0.0, rasp: rasp,
+            afterfire: afterfire,
             audio_volume: audio_volume,
             primary_tube_length: primary_tube_length,
             primary_flow_rate: primary_flow_rate,
@@ -792,6 +800,7 @@ public node straight_pipe_exhaust {
     input length: 3.0 * units.m;
     input diameter: 2.5 * units.inch;
     input rasp: 0.6;
+    input afterfire: 0.0;
     input audio_volume: 1.0;
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
@@ -799,6 +808,7 @@ public node straight_pipe_exhaust {
     alias output __out:
         exhaust_pipe(
             length: length, diameter: diameter, muffler: 0.0, cat: 0.0, rasp: rasp,
+            afterfire: afterfire,
             audio_volume: audio_volume,
             primary_tube_length: primary_tube_length,
             primary_flow_rate: primary_flow_rate,
@@ -810,6 +820,7 @@ public node street_exhaust {
     input diameter: 2.5 * units.inch;
     input muffler: 0.7;
     input resonator: 0.5;
+    input afterfire: 0.0;
     input audio_volume: 1.0;
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
@@ -818,6 +829,7 @@ public node street_exhaust {
         exhaust_pipe(
             length: length, diameter: diameter, muffler: muffler, cat: 1.0,
             resonator: resonator,
+            afterfire: afterfire,
             audio_volume: audio_volume,
             primary_tube_length: primary_tube_length,
             primary_flow_rate: primary_flow_rate,

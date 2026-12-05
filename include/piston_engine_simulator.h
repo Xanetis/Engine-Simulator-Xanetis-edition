@@ -13,6 +13,7 @@
 #include "derivative_filter.h"
 #include "vehicle_drag_constraint.h"
 #include "delay_filter.h"
+#include "afterfire.h"
 
 #include "scs.h"
 
@@ -66,6 +67,9 @@ class PistonEngineSimulator : public Simulator {
         Vehicle *m_vehicle;
 
         double *m_exhaustFlowStagingBuffer;
+
+        Afterfire m_afterfire;
+        bool m_afterfireEnabled = false;
 
         int m_fluidSimulationSteps;
 };
