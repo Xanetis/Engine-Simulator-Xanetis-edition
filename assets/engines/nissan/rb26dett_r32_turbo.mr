@@ -175,7 +175,7 @@ public node nissan_rb26dett_turbo {
     wires wires()
 
     engine engine(
-        name: "Nissan RB26DETT [I6, twin turbo]",
+        name: "Nissan RB26DETT [I6 TT]",
         starter_torque: 150 * units.lb_ft,
         starter_speed: 250 * units.rpm,
         redline: 8000 * units.rpm,

@@ -187,6 +187,74 @@ void RightGaugeCluster::render() {
 
 void RightGaugeCluster::setEngine(Engine *engine) {
     m_engine = engine;
+
+    if (m_manifoldVacuumGauge != nullptr) {
+        setUnits();
+    }
+}
+
+void RightGaugeCluster::configureBoostGauge() {
+    constexpr float shortenAngle = (float)units::angle(1.0, units::deg);
+
+    m_boostMode = m_engine != nullptr && m_engine->getForcedInductionCount() > 0;
+
+    // Volumetric efficiency: boosted engines run well past 100%.
+    Gauge *ve = m_volumetricEffGauge->m_gauge;
+    const int veMax = m_boostMode ? 200 : 120;
+    ve->m_max = veMax;
+    ve->setBandCount(3);
+    ve->setBand({ m_app->getBlue(), 30, 80, 3.0f, 6.0f, 0.0f, shortenAngle }, 0);
+    ve->setBand({ m_app->getGreen(), 80, (float)veMax - 20, 3.0f, 6.0f, shortenAngle, shortenAngle }, 1);
+    ve->setBand({ m_app->getRed(), (float)veMax - 20, (float)veMax, 3.0f, 6.0f, shortenAngle, -shortenAngle }, 2);
+
+    if (!m_boostMode) return;
+
+    double maxBoost = 0;
+    for (int i = 0; i < m_engine->getForcedInductionCount(); ++i) {
+        maxBoost = std::fmax(maxBoost, m_engine->getForcedInduction(i)->getMaxTargetBoost());
+    }
+
+    Gauge *g = m_manifoldVacuumGauge->m_gauge;
+    m_manifoldVacuumGauge->m_title = "BOOST / VACUUM";
+    m_isAbsolute = false;
+
+    // US-style settings (inHg / psi) read boost in psi, the rest in bar.
+    m_boostInPsi = (m_pressureUnits == "psi" || m_pressureUnits == "inHg");
+    if (m_boostInPsi) {
+        const float target = (float)units::convert(maxBoost, units::psi);
+        const int top = (std::max)(10, (int)std::ceil((target + 3.0f) / 5.0f) * 5);
+
+        m_manifoldVacuumGauge->m_unit = "psi";
+        m_manifoldVacuumGauge->m_precision = 1;
+        m_manifoldVacuumGauge->m_readoutScale = 1.0;
+        g->m_min = -15;
+        g->m_max = top;
+        g->m_minorStep = 1;
+        g->m_majorStep = 5;
+        g->setBandCount(4);
+        g->setBand({ m_app->getBlue(), -15.0f, 0.0f, 3.0f, 6.0f, shortenAngle, shortenAngle }, 0);
+        g->setBand({ m_app->getGreen(), 0.0f, target, 3.0f, 6.0f, shortenAngle, shortenAngle }, 1);
+        g->setBand({ m_app->getOrange(), target, target + 3.0f, 3.0f, 6.0f, shortenAngle, shortenAngle }, 2);
+        g->setBand({ m_app->getRed(), target + 3.0f, (float)top, 3.0f, 6.0f, shortenAngle, -shortenAngle }, 3);
+    }
+    else {
+        // Gauge runs in 0.1 bar units (integer scale).
+        const float target = (float)(10.0 * maxBoost / units::bar);
+        const int top = (std::max)(10, (int)std::ceil((target + 3.0f) / 5.0f) * 5);
+
+        m_manifoldVacuumGauge->m_unit = "bar";
+        m_manifoldVacuumGauge->m_precision = 2;
+        m_manifoldVacuumGauge->m_readoutScale = 0.1;
+        g->m_min = -10;
+        g->m_max = top;
+        g->m_minorStep = 1;
+        g->m_majorStep = 5;
+        g->setBandCount(4);
+        g->setBand({ m_app->getBlue(), -10.0f, 0.0f, 3.0f, 6.0f, shortenAngle, shortenAngle }, 0);
+        g->setBand({ m_app->getGreen(), 0.0f, target, 3.0f, 6.0f, shortenAngle, shortenAngle }, 1);
+        g->setBand({ m_app->getOrange(), target, target + 2.0f, 3.0f, 6.0f, shortenAngle, shortenAngle }, 2);
+        g->setBand({ m_app->getRed(), target + 2.0f, (float)top, 3.0f, 6.0f, shortenAngle, -shortenAngle }, 3);
+    }
 }
 
 void RightGaugeCluster::renderTachSpeedCluster(const Bounds &bounds) {
@@ -246,7 +314,13 @@ void RightGaugeCluster::renderFuelAirCluster(const Bounds &bounds) {
     m_manifoldVacuumGauge->m_bounds = manifoldVacuum;
 
     const double vacuumReading = getManifoldPressureWithUnits(ambientPressure);
-    if (m_isAbsolute) {
+    if (m_boostMode) {
+        const double relative = getManifoldPressure() - ambientPressure;
+        m_manifoldVacuumGauge->m_gauge->m_value = m_boostInPsi
+            ? (float)units::convert(relative, units::psi)
+            : (float)(10.0 * relative / units::bar);
+    }
+    else if (m_isAbsolute) {
         m_manifoldVacuumGauge->m_gauge->m_value = static_cast<float>(vacuumReading);
     }
     else {
@@ -329,6 +403,12 @@ void RightGaugeCluster::setUnits() {
     m_speedometer->m_unit = (m_speedUnits == "mph")
         ? "mph"
         : "kph";
+
+    // Defaults for a naturally aspirated engine (configureBoostGauge() overrides).
+    m_manifoldVacuumGauge->m_title = "MANIFOLD PRESSURE";
+    m_manifoldVacuumGauge->m_readoutScale = 1.0;
+    m_manifoldVacuumGauge->m_precision = 0;
+    m_manifoldVacuumGauge->m_gauge->setBandCount(5);
 
     if (m_pressureUnits == "kPa") {
         m_isAbsolute = true;
@@ -428,4 +508,6 @@ void RightGaugeCluster::setUnits() {
         m_manifoldVacuumGauge->m_gauge->setBand(
             { m_app->getForegroundColor(), -30, -22, 3.0f, 6.0f, shortenAngle, shortenAngle }, 4);
     }
+
+    configureBoostGauge();
 }

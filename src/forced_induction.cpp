@@ -101,6 +101,14 @@ void ForcedInduction::process(double dt, double engineSpeed, double manifoldPres
     m_chargeTemperature = t2 - m_intercoolerEfficiency * (t2 - t1);
 }
 
+double ForcedInduction::getMaxTargetBoost() const {
+    if (m_boostCurve == nullptr) return 0.0;
+
+    double y0 = 0, y1 = 0;
+    m_boostCurve->getRange(&y0, &y1);
+    return std::max(0.0, y1);
+}
+
 double ForcedInduction::getInletPressure() const {
     return units::pressure(1.0, units::atm) + m_boost;
 }

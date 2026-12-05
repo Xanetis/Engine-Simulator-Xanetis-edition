@@ -41,6 +41,12 @@ class RightGaugeCluster : public UiElement {
         void renderTachSpeedCluster(const Bounds &bounds);
         void renderFuelAirCluster(const Bounds &bounds);
 
+        // Turbo/supercharged engines: the manifold gauge becomes a
+        // vacuum/boost gauge (relative pressure, -1 bar .. max boost).
+        void configureBoostGauge();
+        bool m_boostMode = false;
+        bool m_boostInPsi = false;
+
         LabeledGauge *m_tachometer;
         LabeledGauge *m_speedometer;
         LabeledGauge *m_manifoldVacuumGauge;

@@ -55,6 +55,7 @@ class ForcedInduction {
         Type getType() const { return m_type; }
 
         double getTargetBoost() const { return m_target; }       // [Pa gauge]
+        double getMaxTargetBoost() const;                        // [Pa gauge], max of the curve
         double getSpool() const { return m_spool; }              // [Pa gauge]
         double getBoost() const { return m_boost; }              // [Pa gauge]
         double getInletPressure() const;                         // [Pa abs]

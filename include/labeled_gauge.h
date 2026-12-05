@@ -25,6 +25,10 @@ class LabeledGauge : public UiElement {
         bool m_spaceBeforeUnit;
         std::string m_unit;
 
+        // The gauge scale is integer; for fractional units (e.g. 0.1 bar steps) the
+        // gauge runs in scaled units and the readout multiplies back by this.
+        double m_readoutScale = 1.0;
+
         float m_margin = 10.0f;
         float m_needleInnerRadius = 0.1f;
         float m_needleOuterRadius = 0.7f;
