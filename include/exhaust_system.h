@@ -21,6 +21,7 @@ class ExhaustSystem : public Part {
             double velocityDecay;
             double audioVolume;
             ImpulseResponse *impulseResponse;
+            double rasp = 0.0;  // shock-steepening amount 0..1 (Xan & Claude)
         };
 
     public:
@@ -41,6 +42,7 @@ class ExhaustSystem : public Part {
         inline double getPrimaryTubeLength() const { return m_primaryTubeLength; }
         inline double getVelocityDecay() const { return m_velocityDecay; }
         inline ImpulseResponse *getImpulseResponse() const { return m_impulseResponse; }
+        inline double getRasp() const { return m_rasp; }
 
         inline GasSystem *getSystem() { return &m_system; }
 
@@ -69,6 +71,7 @@ class ExhaustSystem : public Part {
 
         double m_flow;
         double m_outletPressure = units::pressure(1.0, units::atm);
+        double m_rasp = 0.0;
         ForcedInduction *m_forcedInduction = nullptr;
 };
 

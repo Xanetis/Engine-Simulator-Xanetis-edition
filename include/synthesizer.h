@@ -9,6 +9,7 @@
 #include "ring_buffer.h"
 #include "butterworth_low_pass_filter.h"
 #include "turbo_sound.h"
+#include "rasp_filter.h"
 
 #include <cinttypes>
 #include <thread>
@@ -37,7 +38,9 @@ class Synthesizer {
 
         struct Parameters {
             int inputChannelCount = 1;      // audio (exhaust) channels
-            int auxChannelCount = 0;        // control channels after them (turbo sound)
+            int auxChannelCount = 0;        // control channels after them:
+                                            //   [0] engine load (manifold pressure, atm)
+                                            //   [1..4] turbo sound controls (if any)
             int inputBufferSize = 1024;
             int audioBufferSize = 44100;
             float inputSampleRate = 10000;
@@ -58,6 +61,7 @@ class Synthesizer {
             ButterworthLowPassFilter<float> airNoiseLowPass;
             LowPassFilter inputDcFilter;
             ButterworthLowPassFilter<double> antialiasing;
+            RaspFilter rasp;
         };
 
     public:
@@ -98,6 +102,9 @@ class Synthesizer {
 
         // Turbo/supercharger layer, driven by the aux channels (Xan & Claude).
         void setTurboSound(const TurboSound::Parameters &params);
+
+        // Shock-steepening "rasp" on one exhaust channel, 0..1 (Xan & Claude).
+        void setRasp(int channel, float amount);
         AudioParameters getAudioParameters();
         void setAudioParameters(const AudioParameters &params);
 
@@ -110,6 +117,7 @@ class Synthesizer {
         int m_audioChannelCount;    // audio (exhaust) channels only
         int m_auxChannelCount;
         TurboSound m_turboSound;
+        float *m_rasp;
         bool m_turboEnabled;
         int m_inputBufferSize;
         int m_inputSamplesRead;

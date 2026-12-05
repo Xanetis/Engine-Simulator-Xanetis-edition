@@ -229,7 +229,7 @@ void PistonEngineSimulator::placeAndInitialize() {
     m_engine->getIgnitionModule()->reset();
 
     m_exhaustFlowStagingBuffer = new double[
-        m_engine->getExhaustSystemCount() + TurboSound::ControlCount];
+        m_engine->getExhaustSystemCount() + 1 + TurboSound::ControlCount];
 }
 
 void PistonEngineSimulator::placeCylinder(int i) {
@@ -408,14 +408,18 @@ void PistonEngineSimulator::writeToSynthesizer() {
             * (1 / (exhaustLength * exhaustLength));
     }
 
-    // Control channels for the turbo/supercharger sound layer (Xan & Claude).
+    // Control channels (Xan & Claude): engine load for the exhaust rasp, then
+    // the turbo/supercharger sound layer.
+    m_exhaustFlowStagingBuffer[exhaustSystemCount] =
+        m_engine->getManifoldPressure() / units::pressure(1.0, units::atm);
+
     if (m_engine->getForcedInductionCount() > 0) {
         const TurboSound::Controls c = m_engine->getForcedInduction(0)->getSoundControls(
             m_engine->getSpeed(), m_engine->getRedline());
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 0] = c.spool;
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 1] = c.load;
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 2] = c.vent;
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 3] = c.surge;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 1] = c.spool;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 2] = c.load;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 3] = c.vent;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 4] = c.surge;
     }
 
     synthesizer().writeInput(m_exhaustFlowStagingBuffer);

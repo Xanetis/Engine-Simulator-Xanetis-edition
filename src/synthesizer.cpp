@@ -15,6 +15,7 @@ Synthesizer::Synthesizer() {
     m_audioChannelCount = 0;
     m_auxChannelCount = 0;
     m_turboEnabled = false;
+    m_rasp = nullptr;
     m_inputBufferSize = 0;
     m_inputWriteOffset = 0.0;
     m_inputSamplesRead = 0;
@@ -42,6 +43,8 @@ void Synthesizer::initialize(const Parameters &p) {
     m_auxChannelCount = p.auxChannelCount;
     m_inputChannelCount = p.inputChannelCount + p.auxChannelCount;
     m_turboEnabled = false;
+    m_rasp = new float[m_audioChannelCount];
+    for (int i = 0; i < m_audioChannelCount; ++i) m_rasp[i] = 0.0f;
     m_inputBufferSize = p.inputBufferSize;
     m_inputWriteOffset = p.inputBufferSize;
     m_audioBufferSize = p.audioBufferSize;
@@ -137,9 +140,11 @@ void Synthesizer::destroy() {
 
     delete[] m_inputChannels;
     delete[] m_filters;
+    delete[] m_rasp;
 
     m_inputChannels = nullptr;
     m_filters = nullptr;
+    m_rasp = nullptr;
 
     m_inputChannelCount = 0;
 }
@@ -263,7 +268,13 @@ void Synthesizer::renderAudio() {
 
 void Synthesizer::setTurboSound(const TurboSound::Parameters &params) {
     m_turboSound.initialize(params, m_audioSampleRate);
-    m_turboEnabled = m_auxChannelCount >= TurboSound::ControlCount;
+    m_turboEnabled = m_auxChannelCount >= 1 + TurboSound::ControlCount;
+}
+
+void Synthesizer::setRasp(int channel, float amount) {
+    if (channel >= 0 && channel < m_audioChannelCount) {
+        m_rasp[channel] = std::max(0.0f, std::min(1.0f, amount));
+    }
 }
 
 double Synthesizer::getLatency() const {
@@ -294,6 +305,10 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     const float dF_F_mix = m_audioParameters.dF_F_mix;
     const float convAmount = m_audioParameters.convolution;
 
+    const float engineLoad = (m_auxChannelCount >= 1)
+        ? m_inputChannels[m_audioChannelCount].transferBuffer[inputSample]
+        : 1.0f;
+
     float signal = 0;
     for (int i = 0; i < m_audioChannelCount; ++i) {
         const float r_0 = 2.0 * ((double)rand() / RAND_MAX) - 1.0;
@@ -319,6 +334,10 @@ int16_t Synthesizer::renderAudio(int inputSample) {
             v_in = 0;
         }
 
+        if (m_rasp[i] > 0.0f) {
+            v_in = m_filters[i].rasp.f(v_in, m_rasp[i], engineLoad);
+        }
+
         const float v =
             convAmount * m_filters[i].convolution.f(v_in)
             + (1 - convAmount) * v_in;
@@ -332,8 +351,8 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     float v_leveled =
         m_levelingFilter.f(signal) * m_audioParameters.volume * m_audioParameters.engineVolume;
 
-    if (m_turboEnabled && m_auxChannelCount >= TurboSound::ControlCount) {
-        const int c0 = m_audioChannelCount;
+    if (m_turboEnabled && m_auxChannelCount >= 1 + TurboSound::ControlCount) {
+        const int c0 = m_audioChannelCount + 1;
         TurboSound::Controls controls;
         controls.spool = m_inputChannels[c0 + 0].transferBuffer[inputSample];
         controls.load = m_inputChannels[c0 + 1].transferBuffer[inputSample];

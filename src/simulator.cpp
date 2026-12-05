@@ -223,11 +223,15 @@ void Simulator::initializeSynthesizer() {
     synthParams.audioSampleRate = 44100;
     synthParams.inputBufferSize = 44100;
     synthParams.inputChannelCount = m_engine->getExhaustSystemCount();
-    synthParams.auxChannelCount = (m_engine->getForcedInductionCount() > 0)
+    synthParams.auxChannelCount = 1 + ((m_engine->getForcedInductionCount() > 0)
         ? TurboSound::ControlCount
-        : 0;
+        : 0);
     synthParams.inputSampleRate = static_cast<float>(getSimulationFrequency());
     m_synthesizer.initialize(synthParams);
+
+    for (int i = 0; i < m_engine->getExhaustSystemCount(); ++i) {
+        m_synthesizer.setRasp(i, (float)m_engine->getExhaustSystem(i)->getRasp());
+    }
 
     if (m_engine->getForcedInductionCount() > 0) {
         m_synthesizer.setTurboSound(m_engine->getForcedInduction(0)->getSoundParameters());
