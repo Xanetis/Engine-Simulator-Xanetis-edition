@@ -13,6 +13,7 @@
 #include "../include/vehicle_node.h"
 #include "../include/transmission_node.h"
 #include "../include/throttle_nodes.h"
+#include "../include/forced_induction_node.h"
 
 es_script::LanguageRules::LanguageRules() {
     /* void */
@@ -74,6 +75,8 @@ void es_script::LanguageRules::registerBuiltinNodeTypes() {
         "__engine_sim__transmission_channel", &es_script::ObjectChannel::TransmissionChannel);
     registerBuiltinType<piranha::ChannelNode>(
         "__engine_sim__throttle_channel", &es_script::ObjectChannel::ThrottleChannel);
+    registerBuiltinType<piranha::ChannelNode>(
+        "__engine_sim__forced_induction_channel", &es_script::ObjectChannel::ForcedInductionChannel);
 
     // Literals
     registerBuiltinType<piranha::DefaultLiteralFloatNode>(
@@ -170,6 +173,8 @@ void es_script::LanguageRules::registerBuiltinNodeTypes() {
     registerBuiltinType<TransmissionNode>("__engine_sim__transmission");
     registerBuiltinType<DirectThrottleLinkageNode>("__engine_sim__direct_throttle_linkage");
     registerBuiltinType<GovernorNode>("__engine_sim__governor");
+    registerBuiltinType<ForcedInductionNode>("__engine_sim__forced_induction");
+    registerBuiltinType<NoForcedInductionNode>("__engine_sim__no_forced_induction");
 
     // String operations
     registerBuiltinType<piranha::OperationNodeSpecialized<

@@ -62,6 +62,7 @@ add_library(engine-sim STATIC
     src/exhaust_system.cpp
     src/feedback_comb_filter.cpp
     src/filter.cpp
+    src/forced_induction.cpp
     src/fuel.cpp
     src/function.cpp
     src/gas_system.cpp
@@ -106,6 +107,7 @@ add_library(engine-sim STATIC
     include/exhaust_system.h
     include/feedback_comb_filter.h
     include/filter.h
+    include/forced_induction.h
     include/fuel.h
     include/function.h
     include/gas_system.h
@@ -164,6 +166,7 @@ if (PIRANHA_ENABLED)
         scripting/include/engine_sim.h
         scripting/include/exhaust_system_node.h
         scripting/include/intake_node.h
+        scripting/include/forced_induction_node.h
         scripting/include/function_node.h
         scripting/include/ignition_module_node.h
         scripting/include/ignition_wire_node.h

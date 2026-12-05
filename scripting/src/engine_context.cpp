@@ -148,3 +148,15 @@ int es_script::EngineContext::getCylinderIndex(
 {
     return m_cylinderIndices.at({ bank, localIndex });
 }
+
+void es_script::EngineContext::addForcedInduction(ForcedInductionNode *node, ForcedInduction *fi) {
+    m_forcedInductions[node] = fi;
+}
+
+ForcedInduction *es_script::EngineContext::getForcedInduction(ForcedInductionNode *node) const {
+    auto it = m_forcedInductions.find(node);
+    if (it != m_forcedInductions.end()) {
+        return it->second;
+    }
+    else return nullptr;
+}

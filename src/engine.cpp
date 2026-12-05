@@ -111,6 +111,11 @@ void Engine::destroy() {
 
     m_ignitionModule.destroy();
 
+    for (ForcedInduction *fi : m_forcedInductions) {
+        delete fi;
+    }
+    m_forcedInductions.clear();
+
     if (m_throttle != nullptr) delete m_throttle;
     if (m_crankshafts != nullptr) delete[] m_crankshafts;
     if (m_cylinderBanks != nullptr) delete[] m_cylinderBanks;
@@ -130,6 +135,49 @@ void Engine::destroy() {
     m_intakes = nullptr;
     m_combustionChambers = nullptr;
     m_throttle = nullptr;
+}
+
+void Engine::addForcedInduction(ForcedInduction *fi) {
+    if (fi == nullptr) return;
+    for (ForcedInduction *existing : m_forcedInductions) {
+        if (existing == fi) return;
+    }
+
+    m_forcedInductions.push_back(fi);
+}
+
+void Engine::updateForcedInduction(double dt) {
+    if (m_forcedInductions.empty()) return;
+
+    const double atm = units::pressure(1.0, units::atm);
+    for (ForcedInduction *fi : m_forcedInductions) {
+        double pressureSum = 0;
+        int intakes = 0;
+        for (int i = 0; i < m_intakeCount; ++i) {
+            if (m_intakes[i].getForcedInduction() == fi) {
+                pressureSum += m_intakes[i].m_system.pressure();
+                ++intakes;
+            }
+        }
+
+        const double manifoldPressure = (intakes > 0) ? pressureSum / intakes : atm;
+        fi->process(dt, getSpeed(), manifoldPressure);
+    }
+
+    for (int i = 0; i < m_intakeCount; ++i) {
+        const ForcedInduction *fi = m_intakes[i].getForcedInduction();
+        if (fi == nullptr) continue;
+
+        m_intakes[i].setInletPressure(fi->getInletPressure());
+        m_intakes[i].setChargeTemperature(fi->getChargeTemperature());
+    }
+
+    for (int i = 0; i < m_exhaustSystemCount; ++i) {
+        const ForcedInduction *fi = m_exhaustSystems[i].getForcedInduction();
+        if (fi == nullptr) continue;
+
+        m_exhaustSystems[i].setOutletPressure(atm + fi->getBackpressure());
+    }
 }
 
 Crankshaft *Engine::getOutputCrankshaft() const {

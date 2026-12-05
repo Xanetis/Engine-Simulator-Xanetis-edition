@@ -5,6 +5,7 @@
 
 #include "engine_context.h"
 #include "impulse_response_node.h"
+#include "forced_induction_node.h"
 
 #include "engine_sim.h"
 
@@ -22,6 +23,10 @@ namespace es_script {
 
             exhaust->initialize(parameters);
 
+            if (m_forcedInduction != nullptr) {
+                exhaust->setForcedInduction(m_forcedInduction->generate(context));
+            }
+
             return exhaust;
         }
 
@@ -35,6 +40,7 @@ namespace es_script {
             addInput("audio_volume", &m_parameters.audioVolume);
             addInput("velocity_decay", &m_parameters.velocityDecay);
             addInput("impulse_response", &m_impulseResponse, InputTarget::Type::Object);
+            addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 
             ObjectReferenceNode<ExhaustSystemNode>::registerInputs();
         }
@@ -48,6 +54,7 @@ namespace es_script {
 
         ImpulseResponseNode *m_impulseResponse = nullptr;
         ExhaustSystem::Parameters m_parameters;
+        ForcedInductionNode *m_forcedInduction = nullptr;
     };
 
 } /* namespace es_script */

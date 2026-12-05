@@ -18,6 +18,7 @@ namespace es_script {
     class ImpulseResponseNode;
     class ValvetrainNode;
     class ConnectingRodNode;
+    class ForcedInductionNode;
 
     class EngineContext {
     public:
@@ -51,6 +52,9 @@ namespace es_script {
         void addConnectingRod(ConnectingRodNode *node, ConnectingRod *rod);
         ConnectingRod *getConnectingRod(ConnectingRodNode *node) const;
 
+        void addForcedInduction(ForcedInductionNode *node, ForcedInduction *fi);
+        ForcedInduction *getForcedInduction(ForcedInductionNode *node) const;
+
         void setEngine(Engine *engine) { m_engine = engine; }
         Engine *getEngine() const { return m_engine; }
 
@@ -68,6 +72,7 @@ namespace es_script {
         std::map<RodJournalNode *, int> m_rodJournals;
         std::map<CrankshaftNode *, Crankshaft *> m_crankshafts;
         std::map<ConnectingRodNode *, ConnectingRod *> m_rods;
+        std::map<ForcedInductionNode *, ForcedInduction *> m_forcedInductions;
         std::map<std::pair<const CylinderBankNode *, int>, int> m_cylinderIndices;
     };
 

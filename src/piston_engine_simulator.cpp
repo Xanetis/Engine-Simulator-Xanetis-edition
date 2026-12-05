@@ -299,6 +299,8 @@ void PistonEngineSimulator::simulateStep_() {
         m_engine->getChamber(i)->resetLastTimestepIntakeFlow();
     }
 
+    m_engine->updateForcedInduction(timestep);
+
     const int exhaustSystemCount = m_engine->getExhaustSystemCount();
     const int intakeCount = m_engine->getIntakeCount();
     const double fluidTimestep = timestep / m_fluidSimulationSteps;

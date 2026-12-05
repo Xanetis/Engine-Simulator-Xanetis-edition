@@ -14,8 +14,10 @@
 #include "combustion_chamber.h"
 #include "units.h"
 #include "throttle.h"
+#include "forced_induction.h"
 
 #include <string>
+#include <vector>
 
 class Simulator;
 class Vehicle;
@@ -102,6 +104,13 @@ class Engine : public Part {
         CombustionChamber *getChamber(int i) const { return &m_combustionChambers[i]; }
         Fuel *getFuel() { return &m_fuel; }
 
+        // Forced induction (Xan & Claude). The engine owns the units; intakes and
+        // exhaust systems only point at them.
+        void addForcedInduction(ForcedInduction *fi);
+        int getForcedInductionCount() const { return (int)m_forcedInductions.size(); }
+        ForcedInduction *getForcedInduction(int i) const { return m_forcedInductions[i]; }
+        void updateForcedInduction(double dt);
+
         double getSimulationFrequency() const { return m_initialSimulationFrequency; }
         double getInitialHighFrequencyGain() const { return m_initialHighFrequencyGain; }
         double getInitialNoise() const { return m_initialNoise; }
@@ -141,6 +150,8 @@ class Engine : public Part {
 
         Intake *m_intakes;
         int m_intakeCount;
+
+        std::vector<ForcedInduction *> m_forcedInductions;
 
         IgnitionModule m_ignitionModule;
         Fuel m_fuel;

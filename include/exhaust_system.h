@@ -6,6 +6,8 @@
 #include "gas_system.h"
 #include "impulse_response.h"
 
+class ForcedInduction;
+
 class ExhaustSystem : public Part {
     friend class Engine;
 
@@ -42,6 +44,14 @@ class ExhaustSystem : public Part {
 
         inline GasSystem *getSystem() { return &m_system; }
 
+        // Absolute pressure the exhaust flows out against (1 atm, more with a turbine).
+        inline double getOutletPressure() const { return m_outletPressure; }
+        inline void setOutletPressure(double pressure) { m_outletPressure = pressure; }
+
+        // Turbocharger whose turbine this exhaust drives (not owned; nullptr = none).
+        inline ForcedInduction *getForcedInduction() const { return m_forcedInduction; }
+        inline void setForcedInduction(ForcedInduction *fi) { m_forcedInduction = fi; }
+
     protected:
         GasSystem m_atmosphere;
         GasSystem m_system;
@@ -58,6 +68,8 @@ class ExhaustSystem : public Part {
         int m_index;
 
         double m_flow;
+        double m_outletPressure = units::pressure(1.0, units::atm);
+        ForcedInduction *m_forcedInduction = nullptr;
 };
 
 #endif /* ATG_ENGINE_SIM_EXHAUST_SYSTEM_H */

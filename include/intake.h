@@ -5,6 +5,8 @@
 
 #include "gas_system.h"
 
+class ForcedInduction;
+
 class Intake : public Part {
     public:
         struct Parameters {
@@ -55,6 +57,14 @@ class Intake : public Part {
         inline double getInletPressure() const { return m_inletPressure; }
         inline void setInletPressure(double pressure) { m_inletPressure = pressure; }
 
+        // Temperature of the air upstream of the throttle [K].
+        inline double getChargeTemperature() const { return m_chargeTemperature; }
+        inline void setChargeTemperature(double temperature) { m_chargeTemperature = temperature; }
+
+        // Turbo/supercharger feeding this intake (not owned; nullptr = none).
+        inline ForcedInduction *getForcedInduction() const { return m_forcedInduction; }
+        inline void setForcedInduction(ForcedInduction *fi) { m_forcedInduction = fi; }
+
         GasSystem m_system;
         double m_throttle;
 
@@ -74,6 +84,8 @@ class Intake : public Part {
 
         GasSystem m_atmosphere;
         double m_inletPressure = units::pressure(1.0, units::atm);
+        double m_chargeTemperature = units::celcius(25.0);
+        ForcedInduction *m_forcedInduction = nullptr;
 };
 
 #endif /* ATG_ENGINE_SIM_INTAKE_H */

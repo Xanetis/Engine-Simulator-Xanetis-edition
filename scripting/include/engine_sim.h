@@ -18,5 +18,6 @@
 #include "../../include/throttle.h"
 #include "../../include/direct_throttle_linkage.h"
 #include "../../include/governor.h"
+#include "../../include/forced_induction.h"
 
 #endif /* ATG_ENGINE_SIM_ENGINE_SIM_H */

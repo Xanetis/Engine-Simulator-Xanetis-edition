@@ -5,6 +5,7 @@
 
 #include "engine_context.h"
 #include "function_node.h"
+#include "forced_induction_node.h"
 
 #include "engine_sim.h"
 
@@ -23,6 +24,10 @@ namespace es_script {
             Intake::Parameters parameters = m_parameters;
             intake->initialize(parameters);
 
+            if (m_forcedInduction != nullptr) {
+                intake->setForcedInduction(m_forcedInduction->generate(context));
+            }
+
             return intake;
         }
 
@@ -38,6 +43,7 @@ namespace es_script {
             addInput("throttle_gamma", &m_throttleGammaUnused);
             addInput("runner_length", &m_parameters.RunnerLength);
             addInput("velocity_decay", &m_parameters.VelocityDecay);
+            addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 
             ObjectReferenceNode<IntakeNode>::registerInputs();
         }
@@ -51,6 +57,7 @@ namespace es_script {
 
         double m_throttleGammaUnused = 0.0; // Deprecated; to be removed in a future release
         Intake::Parameters m_parameters;
+        ForcedInductionNode *m_forcedInduction = nullptr;
     };
 
 } /* namespace es_script */

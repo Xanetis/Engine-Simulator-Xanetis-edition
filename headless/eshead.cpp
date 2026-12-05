@@ -20,6 +20,8 @@
 //     boost bar           constant boost (gauge) upstream of the throttle
 //     sweep a b step settle   WOT dyno hold sweep from a to b rpm
 //
+// Trace columns: t, audio index, rpm, throttle, MAP kPa, intake flow, gear, km/h,
+// clutch, boost bar, spool bar, charge temp C, BOV venting (0/1).
 // Environment: ESTRACE=1 per-frame trace, ESVOL=x synth volume, ESDBG=1 chamber debug.
 //
 // Ported from the v0.1.11a Linux harness to master (PistonEngineSimulator) and MSVC.
@@ -123,6 +125,24 @@ namespace {
         c.t += dt;
     }
 
+    // Boost state of the first turbo/supercharger, as text ("" when none).
+    std::string boostStatus(const Engine *engine, bool trace) {
+        if (engine->getForcedInductionCount() == 0) return trace ? " 0 0 0 0" : "";
+        const ForcedInduction *fi = engine->getForcedInduction(0);
+        char buf[128];
+        if (trace) {
+            std::snprintf(buf, sizeof(buf), " %.3f %.3f %.1f %d",
+                fi->getBoost() / units::bar, fi->getSpool() / units::bar,
+                fi->getChargeTemperature() - 273.15, fi->isVenting() ? 1 : 0);
+        }
+        else {
+            std::snprintf(buf, sizeof(buf), " boost=%5.2fbar spool=%5.2f Tc=%3.0fC%s",
+                fi->getBoost() / units::bar, fi->getSpool() / units::bar,
+                fi->getChargeTemperature() - 273.15, fi->isVenting() ? " BOV" : "");
+        }
+        return buf;
+    }
+
     void run(Ctx &c, double seconds, double logEvery = 0.25) {
         const double dt = 1.0 / 60.0;
         double nextLog = c.t;
@@ -130,16 +150,17 @@ namespace {
         while (c.t < end - 1e-9) {
             frame(c, dt);
             if (std::getenv("ESTRACE")) {
-                std::printf("TRACE %.4f %zu %.1f %.4f %.2f %.6e %d %.2f %.3f\n",
+                std::printf("TRACE %.4f %zu %.1f %.4f %.2f %.6e %d %.2f %.3f%s\n",
                     c.t, c.audio.size(), c.engine->getRpm(), c.setting,
                     c.engine->getManifoldPressure() / 1000.0, c.engine->getIntakeFlowRate(),
-                    c.sim->getTransmission()->getGear(), c.sim->getVehicle()->getSpeed() * 3.6, c.clutch);
+                    c.sim->getTransmission()->getGear(), c.sim->getVehicle()->getSpeed() * 3.6, c.clutch,
+                    boostStatus(c.engine, true).c_str());
             }
             if (c.log && c.t >= nextLog) {
-                std::printf("  t=%6.2f rpm=%7.0f sc=%.3f map=%5.1fkPa afr=%5.2f dynoT=%7.1fNm\n", c.t,
+                std::printf("  t=%6.2f rpm=%7.0f sc=%.3f map=%5.1fkPa afr=%5.2f dynoT=%7.1fNm%s\n", c.t,
                     c.engine->getRpm(), c.setting,
                     c.engine->getManifoldPressure() / 1000.0, c.engine->getIntakeAfr(),
-                    c.sim->getFilteredDynoTorque());
+                    c.sim->getFilteredDynoTorque(), boostStatus(c.engine, false).c_str());
                 if (std::getenv("ESDBG")) {
                     CombustionChamber *ch = c.engine->getChamber(0);
                     const auto mx = ch->m_system.mix();
@@ -250,7 +271,7 @@ int main(int argc, char **argv) {
             const bool oldLog = c.log; c.log = false;
             sim.m_dyno.m_enabled = true; sim.m_dyno.m_hold = true;
             c.target = 1.0;
-            std::printf("%7s %9s %9s %9s %8s\n", "rpm", "Nm", "lbft", "hp", "PS");
+            std::printf("%7s %9s %9s %9s %8s %7s\n", "rpm", "Nm", "lbft", "hp", "PS", "bar");
             for (double r = a; r <= b + 1e-6; r += st) {
                 c.dynoSpeed = units::rpm(r);
                 run(c, settle);
@@ -258,8 +279,11 @@ int main(int argc, char **argv) {
                 for (int i = 0; i < 20; ++i) { run(c, 1.0 / 60.0); tq += sim.getFilteredDynoTorque(); ++k; }
                 tq /= k;
                 const double p = tq * units::rpm(r);
-                std::printf("%7.0f %9.1f %9.1f %9.1f %8.1f   (actual %6.0f rpm)\n", r, tq, tq / 1.35582,
-                    p / 745.7, p / 735.5, engine->getRpm());
+                const double boost = (engine->getForcedInductionCount() > 0)
+                    ? engine->getForcedInduction(0)->getBoost() / units::bar
+                    : 0.0;
+                std::printf("%7.0f %9.1f %9.1f %9.1f %8.1f %7.2f   (actual %6.0f rpm)\n", r, tq, tq / 1.35582,
+                    p / 745.7, p / 735.5, boost, engine->getRpm());
             }
             sim.m_dyno.m_enabled = false; sim.m_dyno.m_hold = false; c.dynoSpeed = 0;
             c.target = 0; c.log = oldLog;
