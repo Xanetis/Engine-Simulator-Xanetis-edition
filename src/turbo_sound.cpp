@@ -124,19 +124,35 @@ float TurboSound::sample(const Controls &in) {
         bov += m_thump.f(noise()) * std::min(m_onsetEnv, 2.0f) * 0.6f;
     }
 
-    // ---- compressor surge flutter ("stu-tu-tu") --------------------------------
+    // ---- compressor surge flutter ("tiu-tiu-tiu") ------------------------------
+    // Each surge cycle is a short chirp that starts high and drops in pitch
+    // ("tiu"); cycles slow down and fade as the trapped pressure bleeds away.
     float flutter = 0;
     if (m_c.surge > 0.005f) {
-        const float rate = 9.0f + 16.0f * m_c.surge;
+        const float rate = 6.0f + 10.0f * m_c.surge;
+        const double previous = m_flutterPhase;
         m_flutterPhase += rate * dt;
+        if (std::floor(m_flutterPhase) != std::floor(previous)) {
+            m_tuPhase = 0;  // new chirp starts in phase (clean attack)
+        }
         const float frac = (float)(m_flutterPhase - std::floor(m_flutterPhase));
-        const float pulse = (frac < 0.6f) ? std::exp(-frac / 0.18f) : 0.0f;
+        const float tp = frac / rate;  // seconds since this chirp started
 
-        m_tuPhase += 2 * Pi * (700.0 + 500.0 * w) * dt;
-        if (m_tuPhase > 2 * Pi * 1000) m_tuPhase -= 2 * Pi * 1000;
+        // Pitch: from fTop down towards fEnd within ~40 ms.
+        const float fTop = 1100.0f + 900.0f * std::min(w, 1.0f);
+        const float fEnd = 0.45f * fTop;
+        const float f = fEnd + (fTop - fEnd) * std::exp(-tp / 0.04f);
+        m_tuPhase += 2 * Pi * f * dt;
 
-        flutter = (m_chatter.f(noise()) + 0.35f * (float)std::sin(m_tuPhase))
-            * pulse * std::pow(m_c.surge, 0.9f);
+        const float attack = std::min(1.0f, tp / 0.003f);
+        const float pulse = (frac < 0.75f) ? attack * std::exp(-tp / 0.07f) : 0.0f;
+
+        // Breathy part: noise band-passed around the chirp pitch.
+        if ((m_counter & 31) == 1) m_chatter.set(f, 3.0f, m_fs);
+        const float breath = m_chatter.f(noise());
+
+        const float tone = (float)(std::sin(m_tuPhase) + 0.25 * std::sin(2 * m_tuPhase + 0.3));
+        flutter = (0.8f * tone + 0.6f * breath) * pulse * std::pow(m_c.surge, 0.8f);
         whistle *= 0.55f + 0.45f * pulse;
     }
     else {

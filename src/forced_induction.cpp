@@ -92,13 +92,16 @@ void ForcedInduction::process(double dt, double engineSpeed, double manifoldPres
     const bool valveOpen = m_bovVentTime > 0 && manifoldPressure < 0.85 * atm;
     m_venting = valveOpen && m_boost > units::pressure(0.02, units::bar);
 
-    // Without a blow-off valve the charge surges back through the compressor.
-    m_surge = (m_bovVentTime <= 0 && manifoldPressure < 0.85 * atm)
-        ? m_boost
-        : 0.0;
+    // Without a blow-off valve the charge surges back through the compressor
+    // and bleeds away in a few surge cycles (~0.4 s).
+    const bool surging = m_bovVentTime <= 0 && manifoldPressure < 0.85 * atm;
+    m_surge = surging ? m_boost : 0.0;
 
     if (valveOpen) {
         m_boost += (0.0 - m_boost) * approach(m_bovVentTime, dt);
+    }
+    else if (surging) {
+        m_boost += (0.0 - m_boost) * approach(0.4, dt);
     }
     else {
         m_boost += (m_spool - m_boost) * approach(m_pressureResponseTime, dt);
