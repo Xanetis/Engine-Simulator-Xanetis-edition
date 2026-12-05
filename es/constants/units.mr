@@ -71,8 +71,10 @@ public node units {
     output kPa: Pa * 1000.0;
     output MPa: kPa * 1000.0;
     output atm: 101.325 * kPa;
+    output bar: 100.0 * kPa;
 
-    output psi: lb / (inch * inch);
+    // Pounds-force (not pounds-mass) per square inch. Was lb / inch^2 (~9.8x too small).
+    output psi: lbf / (inch * inch);
     output psig: psi;
     output inHg: Pa * 3386.3886666666713;
     output inH2O: inHg * 0.0734824;
