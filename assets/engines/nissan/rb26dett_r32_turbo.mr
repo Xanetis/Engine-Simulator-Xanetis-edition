@@ -315,6 +315,7 @@ public node nissan_rb26dett_turbo {
     exhaust_system exhaust0(
         es_params,
         forced_induction: turbo,
+        afterfire: 0.5,                      // overrun pops / crackles
         length: 150.0 * units.inch,          // [est] manifold to tail
         audio_volume: 0.4,
         impulse_response: ir_lib.mild_exhaust_0_reverb

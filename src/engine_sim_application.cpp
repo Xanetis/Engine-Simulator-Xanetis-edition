@@ -1,5 +1,9 @@
 #include "../include/engine_sim_application.h"
 
+#include <ctime>
+#include <cstdio>
+#include <filesystem>
+
 #include "../include/piston_object.h"
 #include "../include/connecting_rod_object.h"
 #include "../include/constants.h"
@@ -273,6 +277,10 @@ void EngineSimApplication::process(float frame_dt) {
     int16_t *samples = new int16_t[maxWrite];
     const int readSamples = m_simulator->readAudioOutput(maxWrite, samples);
 
+    if (m_audioRecording && readSamples > 0) {
+        writeAudioRecording(samples, readSamples);
+    }
+
     for (SampleOffset i = 0; i < (SampleOffset)readSamples && i < maxWrite; ++i) {
         const int16_t sample = samples[i];
         if (m_oscillatorSampleOffset % 4 == 0) {
@@ -419,6 +427,7 @@ void EngineSimApplication::run() {
     }
 
     m_simulator->endAudioRenderingThread();
+    stopAudioRecording();
 }
 
 void EngineSimApplication::destroy() {
@@ -439,6 +448,8 @@ void EngineSimApplication::loadEngine(
     Vehicle *vehicle,
     Transmission *transmission)
 {
+    stopAudioRecording();
+
     destroyObjects();
 
     if (m_simulator != nullptr) {
@@ -824,6 +835,11 @@ void EngineSimApplication::processEngineInput() {
         m_infoCluster->setLogMessage("[,] - Set render layer to " + std::to_string(getViewParameters().Layer0));
     }
 
+    if (m_engine.ProcessKeyDown(ysKey::Code::F5)) {
+        if (m_audioRecording) stopAudioRecording();
+        else startAudioRecording();
+    }
+
     if (m_engine.ProcessKeyDown(ysKey::Code::D)) {
         m_simulator->m_dyno.m_enabled = !m_simulator->m_dyno.m_enabled;
 
@@ -1143,4 +1159,77 @@ void EngineSimApplication::recordFrame() {
 
     m_encoder.submitFrame();
 #endif /* ATG_ENGINE_SIM_VIDEO_CAPTURE */
+}
+
+// ---- Audio recording (Xan & Claude) ----------------------------------------
+
+namespace {
+    void writeWavHeader(std::ofstream &f, uint32_t samples) {
+        auto w32 = [&](uint32_t v) { f.write(reinterpret_cast<const char *>(&v), 4); };
+        auto w16 = [&](uint16_t v) { f.write(reinterpret_cast<const char *>(&v), 2); };
+        const uint32_t dataBytes = samples * 2;
+        f.write("RIFF", 4); w32(36 + dataBytes); f.write("WAVE", 4);
+        f.write("fmt ", 4); w32(16); w16(1); w16(1); w32(44100); w32(44100 * 2); w16(2); w16(16);
+        f.write("data", 4); w32(dataBytes);
+    }
+
+    std::string sanitizeFileName(const std::string &s) {
+        std::string out;
+        for (char c : s) {
+            const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9') || c == ' ' || c == '-' || c == '_' || c == '.'
+                || c == '[' || c == ']' || c == '(' || c == ')' || c == ',';
+            out += ok ? c : '_';
+        }
+        return out;
+    }
+}
+
+void EngineSimApplication::startAudioRecording() {
+    if (m_audioRecording) return;
+
+    std::error_code ec;
+    std::filesystem::create_directories("../recordings", ec);
+
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_s(&local, &now);
+    char stamp[32];
+    std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H-%M-%S", &local);
+
+    const std::string name = (m_iceEngine != nullptr) ? m_iceEngine->getName() : "engine";
+    m_audioRecordName = sanitizeFileName(name) + " - " + stamp + ".wav";
+    m_audioRecordPath = "../recordings/" + m_audioRecordName;
+
+    m_audioRecordFile.open(m_audioRecordPath, std::ios::binary | std::ios::out | std::ios::trunc);
+    if (!m_audioRecordFile.is_open()) {
+        m_infoCluster->setLogMessage("[F5] Could not open " + m_audioRecordPath);
+        return;
+    }
+
+    writeWavHeader(m_audioRecordFile, 0);
+    m_audioRecordSamples = 0;
+    m_audioRecording = true;
+    m_infoCluster->setLogMessage("[F5] REC - press F5 to stop");
+}
+
+void EngineSimApplication::writeAudioRecording(const int16_t *samples, int count) {
+    m_audioRecordFile.write(reinterpret_cast<const char *>(samples), (std::streamsize)count * 2);
+    m_audioRecordSamples += (uint32_t)count;
+}
+
+void EngineSimApplication::stopAudioRecording() {
+    if (!m_audioRecording) return;
+    m_audioRecording = false;
+
+    // Patch the sizes in the header now that the length is known.
+    m_audioRecordFile.seekp(0, std::ios::beg);
+    writeWavHeader(m_audioRecordFile, m_audioRecordSamples);
+    m_audioRecordFile.close();
+
+    char seconds[32];
+    std::snprintf(seconds, sizeof(seconds), "%.1f s", m_audioRecordSamples / 44100.0);
+    if (m_infoCluster != nullptr) {
+        m_infoCluster->setLogMessage("[F5] Saved " + std::string(seconds) + " to recordings");
+    }
 }

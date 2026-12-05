@@ -27,6 +27,9 @@
 #include "dtv.h"
 
 #include <vector>
+#include <fstream>
+#include <string>
+#include <cstdint>
 
 class EngineSimApplication {
     private:
@@ -94,6 +97,18 @@ class EngineSimApplication {
         void renderScene();
 
         void refreshUserInterface();
+
+        // Audio recording to WAV, toggled with F5 (Xan & Claude). Records exactly
+        // what is sent to the speakers, streamed to ../recordings/.
+        void startAudioRecording();
+        void stopAudioRecording();
+        void writeAudioRecording(const int16_t *samples, int count);
+
+        std::ofstream m_audioRecordFile;
+        std::string m_audioRecordPath;
+        std::string m_audioRecordName;
+        uint32_t m_audioRecordSamples = 0;
+        bool m_audioRecording = false;
 
     protected:
         double m_speedSetting = 1.0;
