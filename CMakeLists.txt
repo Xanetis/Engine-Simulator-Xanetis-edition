@@ -299,6 +299,16 @@ endif (DISCORD_ENABLED)
 target_include_directories(engine-sim-app
     PUBLIC dependencies/submodules)
 
+# Headless harness (Xan & Claude): script + command file -> measurements / WAV
+if (PIRANHA_ENABLED)
+    add_executable(eshead headless/eshead.cpp)
+    target_link_libraries(eshead
+        engine-sim
+        engine-sim-script-interpreter)
+    target_include_directories(eshead
+        PUBLIC dependencies/submodules)
+endif (PIRANHA_ENABLED)
+
 add_subdirectory(dependencies)
 
 # GTEST

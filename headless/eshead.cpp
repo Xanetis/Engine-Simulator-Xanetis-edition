@@ -1,0 +1,271 @@
+// eshead - headless Engine Simulator harness (Xan & Claude).
+//
+// Compiles a .mr script, runs a command file (ignition, starter, throttle,
+// gears, clutch, dyno sweeps) without any window, prints measurements and
+// optionally renders the audio to a 16-bit mono 44.1 kHz WAV.
+//
+// Usage (run with the working directory laid out like the app: ../es, ../assets):
+//     eshead <main.mr> <commands.txt> [out.wav]
+//
+// Commands (one per line, '#' starts a comment):
+//     ign 0|1             ignition off/on
+//     starter 0|1         starter motor off/on
+//     throttle x          target throttle 0..1
+//     throttlerc s        throttle smoothing time constant (0 = app behaviour)
+//     run s               simulate s seconds
+//     gear n              -1 = neutral, 0 = first gear, ...
+//     clutch x            clutch pressure target 0..1
+//     clutchrc s          clutch smoothing time constant
+//     log 0|1             periodic status lines on/off
+//     sweep a b step settle   WOT dyno hold sweep from a to b rpm
+//
+// Environment: ESTRACE=1 per-frame trace, ESVOL=x synth volume, ESDBG=1 chamber debug.
+//
+// Ported from the v0.1.11a Linux harness to master (PistonEngineSimulator) and MSVC.
+
+#include "../include/piston_engine_simulator.h"
+#include "../include/units.h"
+#include "../scripting/include/compiler.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+    class HarnessSimulator : public PistonEngineSimulator {
+    public:
+        // Synthesizer::renderAudio() blocks until input is available; only call
+        // it when it will not block (no audio thread runs in the harness).
+        void renderAudioIfReady() {
+            Synthesizer &s = synthesizer();
+            if (s.m_inputChannelCount > 0
+                && s.m_inputChannels[0].data.size() > 0
+                && s.m_audioBuffer.size() < 2000
+                && !s.m_processed)
+            {
+                s.renderAudio();
+            }
+        }
+    };
+
+    bool loadWav16(const std::string &path, std::vector<int16_t> &out) {
+        std::ifstream f(path, std::ios::binary);
+        if (!f) return false;
+        char riff[12];
+        f.read(riff, 12);
+        while (f) {
+            char id[4];
+            uint32_t sz = 0;
+            f.read(id, 4);
+            f.read(reinterpret_cast<char *>(&sz), 4);
+            if (!f) break;
+            if (std::string(id, 4) == "data") {
+                out.resize(sz / 2);
+                f.read(reinterpret_cast<char *>(out.data()), sz);
+                return true;
+            }
+            f.seekg(sz + (sz & 1), std::ios::cur);
+        }
+        return false;
+    }
+
+    void writeWav(const std::string &path, const std::vector<int16_t> &s) {
+        std::ofstream f(path, std::ios::binary);
+        auto w32 = [&](uint32_t v) { f.write(reinterpret_cast<char *>(&v), 4); };
+        auto w16 = [&](uint16_t v) { f.write(reinterpret_cast<char *>(&v), 2); };
+        f.write("RIFF", 4); w32(36 + (uint32_t)s.size() * 2); f.write("WAVE", 4);
+        f.write("fmt ", 4); w32(16); w16(1); w16(1); w32(44100); w32(44100 * 2); w16(2); w16(16);
+        f.write("data", 4); w32((uint32_t)s.size() * 2);
+        f.write(reinterpret_cast<const char *>(s.data()), s.size() * 2);
+    }
+
+    struct Ctx {
+        HarnessSimulator *sim = nullptr;
+        Engine *engine = nullptr;
+        double target = 0, setting = 0;
+        double dynoSpeed = 0;  // rad/s, used when hold
+        double clutchTarget = 1.0, clutch = 1.0, clutchRC = 0.001;
+        double throttleRC = 0.0; // 0 = app behaviour (half-step per frame)
+        std::vector<int16_t> audio;
+        bool recordAudio = false;
+        double t = 0;
+        bool log = true;
+    };
+
+    void frame(Ctx &c, double dt) {
+        if (c.throttleRC <= 0) c.setting = c.target * 0.5 + 0.5 * c.setting;
+        else { const double a = dt / (dt + c.throttleRC); c.setting = c.setting * (1 - a) + c.target * a; }
+        {
+            const double a = dt / (dt + c.clutchRC);
+            c.clutch = c.clutch * (1 - a) + c.clutchTarget * a;
+            c.sim->getTransmission()->setClutchPressure(c.clutch);
+        }
+        c.engine->setSpeedControl(c.setting);
+        c.sim->m_dyno.m_rotationSpeed = c.dynoSpeed;
+
+        c.sim->startFixedFrame(dt);
+        while (c.sim->simulateStep()) {}
+        c.sim->endFrame();
+        c.sim->renderAudioIfReady();
+
+        int16_t buf[4096];
+        const int n = c.sim->readAudioOutput(4096, buf);
+        if (c.recordAudio) c.audio.insert(c.audio.end(), buf, buf + n);
+        c.t += dt;
+    }
+
+    void run(Ctx &c, double seconds, double logEvery = 0.25) {
+        const double dt = 1.0 / 60.0;
+        double nextLog = c.t;
+        const double end = c.t + seconds;
+        while (c.t < end - 1e-9) {
+            frame(c, dt);
+            if (std::getenv("ESTRACE")) {
+                std::printf("TRACE %.4f %zu %.1f %.4f %.2f %.6e %d %.2f %.3f\n",
+                    c.t, c.audio.size(), c.engine->getRpm(), c.setting,
+                    c.engine->getManifoldPressure() / 1000.0, c.engine->getIntakeFlowRate(),
+                    c.sim->getTransmission()->getGear(), c.sim->getVehicle()->getSpeed() * 3.6, c.clutch);
+            }
+            if (c.log && c.t >= nextLog) {
+                std::printf("  t=%6.2f rpm=%7.0f sc=%.3f map=%5.1fkPa afr=%5.2f dynoT=%7.1fNm\n", c.t,
+                    c.engine->getRpm(), c.setting,
+                    c.engine->getManifoldPressure() / 1000.0, c.engine->getIntakeAfr(),
+                    c.sim->getFilteredDynoTorque());
+                if (std::getenv("ESDBG")) {
+                    CombustionChamber *ch = c.engine->getChamber(0);
+                    const auto mx = ch->m_system.mix();
+                    std::printf("     ch0 n=%.3e P=%.1fkPa T=%.0fK fuel=%.4f o2=%.4f inert=%.4f lit=%d ign=%d\n",
+                        ch->m_system.n(), ch->m_system.pressure() / 1000, ch->m_system.temperature(),
+                        mx.p_fuel, mx.p_o2, mx.p_inert, (int)ch->isLit(),
+                        (int)c.engine->getIgnitionModule()->m_enabled);
+                }
+                nextLog += logEvery;
+            }
+        }
+    }
+
+} // namespace
+
+int main(int argc, char **argv) {
+    if (argc < 3) {
+        std::fprintf(stderr, "usage: eshead main.mr commands.txt [out.wav]\n");
+        return 1;
+    }
+
+    es_script::Compiler compiler;
+    compiler.initialize();
+    if (!compiler.compile(argv[1])) {
+        std::ifstream e("error_log.log");
+        std::cout << "COMPILE FAILED\n" << e.rdbuf() << std::endl;
+        return 2;
+    }
+    const es_script::Compiler::Output out = compiler.execute();
+    if (out.engine == nullptr || out.vehicle == nullptr || out.transmission == nullptr) {
+        std::cout << "EXECUTE FAILED (engine/vehicle/transmission missing)\n";
+        return 3;
+    }
+    compiler.destroy();
+
+    Engine *engine = out.engine;
+    engine->calculateDisplacement();
+    std::printf("Engine: %s  displacement=%.1f cc  cylinders=%d  redline=%.0f\n",
+        engine->getName().c_str(), engine->getDisplacement() * 1e6, engine->getCylinderCount(),
+        units::toRpm(engine->getRedline()));
+
+    // Same setup as Engine::createSimulator(), but with our subclass.
+    HarnessSimulator sim;
+    sim.initialize(out.simulatorParameters);
+    sim.loadSimulation(engine, out.vehicle, out.transmission);
+    sim.setFluidSimulationSteps(8);
+    sim.setSimulationFrequency(engine->getSimulationFrequency());
+
+    Synthesizer::AudioParameters ap = sim.synthesizer().getAudioParameters();
+    ap.inputSampleNoise = static_cast<float>(engine->getInitialJitter());
+    ap.airNoise = static_cast<float>(engine->getInitialNoise());
+    ap.dF_F_mix = static_cast<float>(engine->getInitialHighFrequencyGain());
+    if (std::getenv("ESVOL")) ap.volume = static_cast<float>(std::atof(std::getenv("ESVOL")));
+    sim.synthesizer().setAudioParameters(ap);
+
+    for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
+        ImpulseResponse *r = engine->getExhaustSystem(i)->getImpulseResponse();
+        std::vector<int16_t> ir;
+        if (!loadWav16(r->getFilename(), ir)) {
+            std::printf("IR load failed: %s\n", r->getFilename().c_str());
+            return 4;
+        }
+        sim.synthesizer().initializeImpulseResponse(ir.data(), (unsigned)ir.size(), r->getVolume(), i);
+    }
+
+    // Drain the initial silent buffer.
+    {
+        std::vector<int16_t> junk(50000);
+        sim.readAudioOutput(50000, junk.data());
+    }
+
+    Ctx c;
+    c.sim = &sim;
+    c.engine = engine;
+    if (argc > 3) c.recordAudio = true;
+
+    std::ifstream cmds(argv[2]);
+    if (!cmds) {
+        std::printf("cannot open command file: %s\n", argv[2]);
+        return 5;
+    }
+
+    std::string line;
+    while (std::getline(cmds, line)) {
+        std::istringstream ss(line);
+        std::string cmd;
+        if (!(ss >> cmd) || cmd[0] == '#') continue;
+        if (cmd == "ign") { int v; ss >> v; engine->getIgnitionModule()->m_enabled = (v != 0); }
+        else if (cmd == "starter") { int v; ss >> v; sim.m_starterMotor.m_enabled = (v != 0); }
+        else if (cmd == "throttle") { ss >> c.target; }
+        else if (cmd == "log") { int v; ss >> v; c.log = (v != 0); }
+        else if (cmd == "run") { double s; ss >> s; std::printf("[run %.2fs target=%.3f]\n", s, c.target); run(c, s); }
+        else if (cmd == "gear") { int g; ss >> g; sim.getTransmission()->changeGear(g); }
+        else if (cmd == "clutch") { ss >> c.clutchTarget; }
+        else if (cmd == "clutchrc") { ss >> c.clutchRC; }
+        else if (cmd == "throttlerc") { ss >> c.throttleRC; }
+        else if (cmd == "sweep") {
+            // WOT sweep from a to b rpm with the dyno in hold; settle seconds per point.
+            double a, b, st, settle; ss >> a >> b >> st >> settle;
+            const bool oldLog = c.log; c.log = false;
+            sim.m_dyno.m_enabled = true; sim.m_dyno.m_hold = true;
+            c.target = 1.0;
+            std::printf("%7s %9s %9s %9s %8s\n", "rpm", "Nm", "lbft", "hp", "PS");
+            for (double r = a; r <= b + 1e-6; r += st) {
+                c.dynoSpeed = units::rpm(r);
+                run(c, settle);
+                double tq = 0; int k = 0;
+                for (int i = 0; i < 20; ++i) { run(c, 1.0 / 60.0); tq += sim.getFilteredDynoTorque(); ++k; }
+                tq /= k;
+                const double p = tq * units::rpm(r);
+                std::printf("%7.0f %9.1f %9.1f %9.1f %8.1f   (actual %6.0f rpm)\n", r, tq, tq / 1.35582,
+                    p / 745.7, p / 735.5, engine->getRpm());
+            }
+            sim.m_dyno.m_enabled = false; sim.m_dyno.m_hold = false; c.dynoSpeed = 0;
+            c.target = 0; c.log = oldLog;
+        }
+        else {
+            std::printf("unknown command: %s\n", cmd.c_str());
+        }
+        std::fflush(stdout);
+    }
+
+    if (c.recordAudio) {
+        writeWav(argv[3], c.audio);
+        std::printf("wrote %s (%.1f s)\n", argv[3], c.audio.size() / 44100.0);
+    }
+
+    sim.releaseSimulation();
+    return 0;
+}

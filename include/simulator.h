@@ -36,6 +36,11 @@ public:
     void releaseSimulation();
 
     virtual void startFrame(double dt);
+
+    // Like startFrame(), but always simulates exactly dt of time: no adjustment of
+    // the step count to the audio latency. Used by the headless harness.
+    void startFixedFrame(double dt);
+
     bool simulateStep();
     virtual double getTotalExhaustFlow() const;
     int readAudioOutput(int samples, int16_t *target);
