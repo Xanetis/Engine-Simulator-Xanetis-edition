@@ -17,6 +17,7 @@
 //     clutch x            clutch pressure target 0..1
 //     clutchrc s          clutch smoothing time constant
 //     log 0|1             periodic status lines on/off
+//     boost bar           constant boost (gauge) upstream of the throttle
 //     sweep a b step settle   WOT dyno hold sweep from a to b rpm
 //
 // Environment: ESTRACE=1 per-frame trace, ESVOL=x synth volume, ESDBG=1 chamber debug.
@@ -235,6 +236,14 @@ int main(int argc, char **argv) {
         else if (cmd == "clutch") { ss >> c.clutchTarget; }
         else if (cmd == "clutchrc") { ss >> c.clutchRC; }
         else if (cmd == "throttlerc") { ss >> c.throttleRC; }
+        else if (cmd == "boost") {
+            // Constant boost [bar gauge] upstream of the throttle on every intake.
+            double b; ss >> b;
+            for (int i = 0; i < engine->getIntakeCount(); ++i) {
+                engine->getIntake(i)->setInletPressure(
+                    units::pressure(1.0, units::atm) + units::pressure(b, units::bar));
+            }
+        }
         else if (cmd == "sweep") {
             // WOT sweep from a to b rpm with the dyno in hold; settle seconds per point.
             double a, b, st, settle; ss >> a >> b >> st >> settle;

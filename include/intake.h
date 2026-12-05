@@ -51,6 +51,10 @@ class Intake : public Part {
         inline double getPlenumCrossSectionArea() const { return m_crossSectionArea; }
         inline double getVelocityDecay() const { return m_velocityDecay; }
 
+        // Absolute pressure of the air upstream of the throttle (1 atm = no boost).
+        inline double getInletPressure() const { return m_inletPressure; }
+        inline void setInletPressure(double pressure) { m_inletPressure = pressure; }
+
         GasSystem m_system;
         double m_throttle;
 
@@ -69,6 +73,7 @@ class Intake : public Part {
         double m_velocityDecay;
 
         GasSystem m_atmosphere;
+        double m_inletPressure = units::pressure(1.0, units::atm);
 };
 
 #endif /* ATG_ENGINE_SIM_INTAKE_H */
