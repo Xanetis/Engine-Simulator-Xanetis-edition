@@ -622,6 +622,12 @@ private node _forced_induction => __engine_sim__forced_induction {
     input intercooler_efficiency [float];
     input ambient_temperature [float];
     input backpressure_ratio [float];
+    input whistle_frequency [float];
+    input whistle_volume [float];
+    input whoosh_volume [float];
+    input bov_volume [float];
+    input flutter_volume [float];
+    input twin [bool];
     alias output __out [forced_induction_channel];
 }
 
@@ -635,6 +641,15 @@ public node turbocharger {
     input intercooler_efficiency: 0.0;          // 0: none .. 1: perfect
     input ambient_temperature: (25.0 + 273.15) * units.K;
     input backpressure_ratio: 1.0;              // turbine inlet (gauge) / boost
+    // Sound: whistle pitch at full spool [Hz], layer volumes (1 = default mix),
+    // twin = two slightly detuned turbos. bov_vent_time: 0 gives compressor
+    // surge flutter instead of the blow-off hiss.
+    input whistle_frequency: 2950.0;
+    input whistle_volume: 1.0;
+    input whoosh_volume: 1.0;
+    input bov_volume: 1.0;
+    input flutter_volume: 1.0;
+    input twin: false;
     alias output __out [_forced_induction]:
         _forced_induction(
             supercharger: false,
@@ -646,7 +661,13 @@ public node turbocharger {
             compressor_efficiency: compressor_efficiency,
             intercooler_efficiency: intercooler_efficiency,
             ambient_temperature: ambient_temperature,
-            backpressure_ratio: backpressure_ratio
+            backpressure_ratio: backpressure_ratio,
+            whistle_frequency: whistle_frequency,
+            whistle_volume: whistle_volume,
+            whoosh_volume: whoosh_volume,
+            bov_volume: bov_volume,
+            flutter_volume: flutter_volume,
+            twin: twin
         );
 }
 
@@ -657,6 +678,11 @@ public node supercharger {
     input compressor_efficiency: 0.55;
     input intercooler_efficiency: 0.0;
     input ambient_temperature: (25.0 + 273.15) * units.K;
+    // Sound: belt-driven whine, pitch at redline [Hz].
+    input whine_frequency: 4000.0;
+    input whine_volume: 1.5;
+    input whoosh_volume: 1.0;
+    input bov_volume: 0.6;
     alias output __out [_forced_induction]:
         _forced_induction(
             supercharger: true,
@@ -668,7 +694,13 @@ public node supercharger {
             compressor_efficiency: compressor_efficiency,
             intercooler_efficiency: intercooler_efficiency,
             ambient_temperature: ambient_temperature,
-            backpressure_ratio: 0.0
+            backpressure_ratio: 0.0,
+            whistle_frequency: whine_frequency,
+            whistle_volume: whine_volume,
+            whoosh_volume: whoosh_volume,
+            bov_volume: bov_volume,
+            flutter_volume: 0.0,
+            twin: false
         );
 }
 

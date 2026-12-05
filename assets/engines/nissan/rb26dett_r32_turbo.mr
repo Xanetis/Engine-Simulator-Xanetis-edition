@@ -286,7 +286,8 @@ public node nissan_rb26dett_turbo {
         bov_vent_time: 0.15 * units.sec,
         compressor_efficiency: 0.70,           // [est]
         intercooler_efficiency: 0.60,          // [est] stock front-mount
-        backpressure_ratio: 1.2                // [est]
+        backpressure_ratio: 1.2,               // [est]
+        twin: true                             // front + rear T28
     )
 
     // Intercooler piping + plenum feeding six individual throttle bodies.

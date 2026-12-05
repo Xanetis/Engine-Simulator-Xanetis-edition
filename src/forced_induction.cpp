@@ -30,6 +30,8 @@ ForcedInduction::ForcedInduction() {
     m_boost = 0;
     m_chargeTemperature = m_ambientTemperature;
     m_venting = false;
+    m_load = 0;
+    m_surge = 0;
 }
 
 ForcedInduction::~ForcedInduction() {
@@ -49,6 +51,9 @@ void ForcedInduction::initialize(const Parameters &params) {
         ? params.ambientTemperature
         : units::celcius(25.0);
     m_backpressureRatio = std::max(0.0, params.backpressureRatio);
+    m_soundParameters = params.sound;
+    m_load = 0;
+    m_surge = 0;
 
     m_target = 0;
     m_spool = 0;
@@ -70,6 +75,7 @@ void ForcedInduction::process(double dt, double engineSpeed, double manifoldPres
     const double inletPressure = getInletPressure();
     const double ratio = manifoldPressure / inletPressure;
     const double drive = std::clamp((ratio - 0.35) / (0.9 - 0.35), 0.0, 1.0);
+    m_load = std::clamp(ratio, 0.0, 1.0);
 
     if (m_type == Type::Turbocharger) {
         const double spoolTarget = m_target * drive;
@@ -85,6 +91,11 @@ void ForcedInduction::process(double dt, double engineSpeed, double manifoldPres
     // dump) only while there is still pressure upstream of the throttle.
     const bool valveOpen = m_bovVentTime > 0 && manifoldPressure < 0.85 * atm;
     m_venting = valveOpen && m_boost > units::pressure(0.02, units::bar);
+
+    // Without a blow-off valve the charge surges back through the compressor.
+    m_surge = (m_bovVentTime <= 0 && manifoldPressure < 0.85 * atm)
+        ? m_boost
+        : 0.0;
 
     if (valveOpen) {
         m_boost += (0.0 - m_boost) * approach(m_bovVentTime, dt);
@@ -107,6 +118,24 @@ double ForcedInduction::getMaxTargetBoost() const {
     double y0 = 0, y1 = 0;
     m_boostCurve->getRange(&y0, &y1);
     return std::max(0.0, y1);
+}
+
+TurboSound::Controls ForcedInduction::getSoundControls(double engineSpeed, double redline) const {
+    TurboSound::Controls c;
+    const double maxBoost = std::max(getMaxTargetBoost(), units::pressure(0.1, units::bar));
+
+    if (m_type == Type::Turbocharger) {
+        // Pressure ratio grows ~ with the square of shaft speed.
+        c.spool = (float)std::sqrt(std::max(0.0, m_spool) / maxBoost);
+    }
+    else {
+        c.spool = (redline > 0) ? (float)(std::abs(engineSpeed) / redline) : 0.0f;
+    }
+
+    c.load = (float)m_load;
+    c.vent = m_venting ? (float)(m_boost / maxBoost) : 0.0f;
+    c.surge = (float)(m_surge / maxBoost);
+    return c;
 }
 
 double ForcedInduction::getInletPressure() const {

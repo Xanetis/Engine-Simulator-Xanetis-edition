@@ -12,6 +12,9 @@
 Synthesizer::Synthesizer() {
     m_inputChannels = nullptr;
     m_inputChannelCount = 0;
+    m_audioChannelCount = 0;
+    m_auxChannelCount = 0;
+    m_turboEnabled = false;
     m_inputBufferSize = 0;
     m_inputWriteOffset = 0.0;
     m_inputSamplesRead = 0;
@@ -35,7 +38,10 @@ Synthesizer::~Synthesizer() {
 }
 
 void Synthesizer::initialize(const Parameters &p) {
-    m_inputChannelCount = p.inputChannelCount;
+    m_audioChannelCount = p.inputChannelCount;
+    m_auxChannelCount = p.auxChannelCount;
+    m_inputChannelCount = p.inputChannelCount + p.auxChannelCount;
+    m_turboEnabled = false;
     m_inputBufferSize = p.inputBufferSize;
     m_inputWriteOffset = p.inputBufferSize;
     m_audioBufferSize = p.audioBufferSize;
@@ -49,14 +55,14 @@ void Synthesizer::initialize(const Parameters &p) {
     m_processed = true;
 
     m_audioBuffer.initialize(p.audioBufferSize);
-    m_inputChannels = new InputChannel[p.inputChannelCount];
-    for (int i = 0; i < p.inputChannelCount; ++i) {
+    m_inputChannels = new InputChannel[m_inputChannelCount];
+    for (int i = 0; i < m_inputChannelCount; ++i) {
         m_inputChannels[i].transferBuffer = new float[p.inputBufferSize];
         m_inputChannels[i].data.initialize(p.inputBufferSize);
     }
 
-    m_filters = new ProcessingFilters[p.inputChannelCount];
-    for (int i = 0; i < p.inputChannelCount; ++i) {
+    m_filters = new ProcessingFilters[m_inputChannelCount];
+    for (int i = 0; i < m_inputChannelCount; ++i) {
         m_filters[i].airNoiseLowPass.setCutoffFrequency(
             m_audioParameters.airNoiseFrequencyCutoff, m_audioSampleRate);
 
@@ -255,6 +261,11 @@ void Synthesizer::renderAudio() {
     m_cv0.notify_one();
 }
 
+void Synthesizer::setTurboSound(const TurboSound::Parameters &params) {
+    m_turboSound.initialize(params, m_audioSampleRate);
+    m_turboEnabled = m_auxChannelCount >= TurboSound::ControlCount;
+}
+
 double Synthesizer::getLatency() const {
     return (double)m_latency / m_audioSampleRate;
 }
@@ -284,7 +295,7 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     const float convAmount = m_audioParameters.convolution;
 
     float signal = 0;
-    for (int i = 0; i < m_inputChannelCount; ++i) {
+    for (int i = 0; i < m_audioChannelCount; ++i) {
         const float r_0 = 2.0 * ((double)rand() / RAND_MAX) - 1.0;
 
         const float jitteredSample =
@@ -318,7 +329,32 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     signal = m_antialiasing.fast_f(signal);
 
     m_levelingFilter.p_target = m_audioParameters.levelerTarget;
-    const float v_leveled = m_levelingFilter.f(signal) * m_audioParameters.volume;
+    float v_leveled =
+        m_levelingFilter.f(signal) * m_audioParameters.volume * m_audioParameters.engineVolume;
+
+    if (m_turboEnabled && m_auxChannelCount >= TurboSound::ControlCount) {
+        const int c0 = m_audioChannelCount;
+        TurboSound::Controls controls;
+        controls.spool = m_inputChannels[c0 + 0].transferBuffer[inputSample];
+        controls.load = m_inputChannels[c0 + 1].transferBuffer[inputSample];
+        controls.vent = m_inputChannels[c0 + 2].transferBuffer[inputSample];
+        controls.surge = m_inputChannels[c0 + 3].transferBuffer[inputSample];
+
+        // The leveled engine sits at ~0.7 x the leveler target (RMS).
+        const float reference = 0.7f * m_audioParameters.levelerTarget
+            * m_audioParameters.volume * m_audioParameters.turboVolume;
+        v_leveled += reference * m_turboSound.sample(controls);
+
+        // Soft knee above 75% of full scale instead of hard clipping.
+        const float knee = 0.75f * INT16_MAX;
+        const float a = std::abs(v_leveled);
+        if (a > knee) {
+            const float headroom = INT16_MAX - knee;
+            const float over = (a - knee) / headroom;
+            v_leveled = std::copysign(knee + headroom * std::tanh(over), v_leveled);
+        }
+    }
+
     int r_int = std::lround(v_leveled);
     if (r_int > INT16_MAX) {
         r_int = INT16_MAX;

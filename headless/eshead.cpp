@@ -22,6 +22,7 @@
 //
 // Trace columns: t, audio index, rpm, throttle, MAP kPa, intake flow, gear, km/h,
 // clutch, boost bar, spool bar, charge temp C, BOV venting (0/1).
+// Stems: ESENGVOL=0 renders the turbo layer alone, ESTURBOVOL=0 the engine alone.
 // Environment: ESTRACE=1 per-frame trace, ESVOL=x synth volume, ESDBG=1 chamber debug.
 //
 // Ported from the v0.1.11a Linux harness to master (PistonEngineSimulator) and MSVC.
@@ -214,6 +215,8 @@ int main(int argc, char **argv) {
     ap.airNoise = static_cast<float>(engine->getInitialNoise());
     ap.dF_F_mix = static_cast<float>(engine->getInitialHighFrequencyGain());
     if (std::getenv("ESVOL")) ap.volume = static_cast<float>(std::atof(std::getenv("ESVOL")));
+    if (std::getenv("ESENGVOL")) ap.engineVolume = static_cast<float>(std::atof(std::getenv("ESENGVOL")));
+    if (std::getenv("ESTURBOVOL")) ap.turboVolume = static_cast<float>(std::atof(std::getenv("ESTURBOVOL")));
     sim.synthesizer().setAudioParameters(ap);
 
     for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {

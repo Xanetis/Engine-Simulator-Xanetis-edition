@@ -2,6 +2,7 @@
 #define ATG_ENGINE_SIM_FORCED_INDUCTION_H
 
 #include "function.h"
+#include "turbo_sound.h"
 
 // Turbocharger / supercharger (Xan & Claude).
 //
@@ -40,6 +41,9 @@ class ForcedInduction {
 
             // Exhaust gauge pressure at the turbine = ratio * boost (turbo only)
             double backpressureRatio = 1.0;
+
+            // Sound layer (whistle / whoosh / blow-off / flutter)
+            TurboSound::Parameters sound;
         };
 
     public:
@@ -62,6 +66,14 @@ class ForcedInduction {
         double getChargeTemperature() const { return m_chargeTemperature; } // [K]
         double getBackpressure() const;                          // [Pa gauge]
         bool isVenting() const { return m_venting; }
+        bool isSurging() const { return m_surge > 0; }
+        double getLoad() const { return m_load; }
+
+        const TurboSound::Parameters &getSoundParameters() const { return m_soundParameters; }
+
+        // Control signals for the sound layer; redline [rad/s] scales the
+        // supercharger whine (belt driven, follows engine speed).
+        TurboSound::Controls getSoundControls(double engineSpeed, double redline) const;
 
     protected:
         Type m_type;
@@ -75,12 +87,15 @@ class ForcedInduction {
         double m_intercoolerEfficiency;
         double m_ambientTemperature;
         double m_backpressureRatio;
+        TurboSound::Parameters m_soundParameters;
 
         double m_target;
         double m_spool;
         double m_boost;
         double m_chargeTemperature;
         bool m_venting;
+        double m_load;
+        double m_surge;   // [Pa gauge] boost trapped against a closed throttle (no BOV)
 };
 
 #endif /* ATG_ENGINE_SIM_FORCED_INDUCTION_H */

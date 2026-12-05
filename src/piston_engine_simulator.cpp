@@ -228,7 +228,8 @@ void PistonEngineSimulator::placeAndInitialize() {
 
     m_engine->getIgnitionModule()->reset();
 
-    m_exhaustFlowStagingBuffer = new double[m_engine->getExhaustSystemCount()];
+    m_exhaustFlowStagingBuffer = new double[
+        m_engine->getExhaustSystemCount() + TurboSound::ControlCount];
 }
 
 void PistonEngineSimulator::placeCylinder(int i) {
@@ -378,8 +379,6 @@ void PistonEngineSimulator::writeToSynthesizer() {
     const double attenuation = std::min(std::abs(filteredEngineSpeed()), 40.0) / 40.0;
     const double attenuation_3 = attenuation * attenuation * attenuation;
 
-    static double lastValveLift[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-
     const double timestep = getTimestep();
     const int cylinderCount = m_engine->getCylinderCount();
     for (int i = 0; i < cylinderCount; ++i) {
@@ -399,8 +398,6 @@ void PistonEngineSimulator::writeToSynthesizer() {
                 + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(1.0, 0.0)
                 + 0.1 * chamber->m_exhaustRunnerAndPrimary.dynamicPressure(-1.0, 0.0));
 
-        lastValveLift[i] = head->exhaustValveLift(piston->getCylinderIndex());
-
         const double delayedExhaustPulse =
             m_delayFilters[i].fast_f(exhaustFlow);
 
@@ -409,6 +406,16 @@ void PistonEngineSimulator::writeToSynthesizer() {
             head->getSoundAttenuation(piston->getCylinderIndex())
             * (exhaustSystem->getAudioVolume() * delayedExhaustPulse / cylinderCount)
             * (1 / (exhaustLength * exhaustLength));
+    }
+
+    // Control channels for the turbo/supercharger sound layer (Xan & Claude).
+    if (m_engine->getForcedInductionCount() > 0) {
+        const TurboSound::Controls c = m_engine->getForcedInduction(0)->getSoundControls(
+            m_engine->getSpeed(), m_engine->getRedline());
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 0] = c.spool;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 1] = c.load;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 2] = c.vent;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 3] = c.surge;
     }
 
     synthesizer().writeInput(m_exhaustFlowStagingBuffer);

@@ -83,6 +83,7 @@ add_library(engine-sim STATIC
     src/synthesizer.cpp
     src/throttle.cpp
     src/transmission.cpp
+    src/turbo_sound.cpp
     src/utilities.cpp
     src/valvetrain.cpp
     src/vehicle.cpp
@@ -128,6 +129,7 @@ add_library(engine-sim STATIC
     include/synthesizer.h
     include/throttle.h
     include/transmission.h
+    include/turbo_sound.h
     include/units.h
     include/utilities.h
     include/valvetrain.h

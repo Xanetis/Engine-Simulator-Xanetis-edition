@@ -8,6 +8,7 @@
 #include "jitter_filter.h"
 #include "ring_buffer.h"
 #include "butterworth_low_pass_filter.h"
+#include "turbo_sound.h"
 
 #include <cinttypes>
 #include <thread>
@@ -28,10 +29,15 @@ class Synthesizer {
             float levelerTarget = 30000.0f;
             float levelerMaxGain = 1.9f;
             float levelerMinGain = 0.00001f;
+
+            // Stem levels (Xan & Claude): engine and turbo layer, after leveling.
+            float engineVolume = 1.0f;
+            float turboVolume = 1.0f;
         };
 
         struct Parameters {
-            int inputChannelCount = 1;
+            int inputChannelCount = 1;      // audio (exhaust) channels
+            int auxChannelCount = 0;        // control channels after them (turbo sound)
             int inputBufferSize = 1024;
             int audioBufferSize = 44100;
             float inputSampleRate = 10000;
@@ -89,6 +95,9 @@ class Synthesizer {
         int16_t renderAudio(int inputOffset);
 
         double getLevelerGain();
+
+        // Turbo/supercharger layer, driven by the aux channels (Xan & Claude).
+        void setTurboSound(const TurboSound::Parameters &params);
         AudioParameters getAudioParameters();
         void setAudioParameters(const AudioParameters &params);
 
@@ -97,7 +106,11 @@ class Synthesizer {
         LevelingFilter m_levelingFilter;
         InputChannel *m_inputChannels;
         AudioParameters m_audioParameters;
-        int m_inputChannelCount;
+        int m_inputChannelCount;    // audio + aux channels
+        int m_audioChannelCount;    // audio (exhaust) channels only
+        int m_auxChannelCount;
+        TurboSound m_turboSound;
+        bool m_turboEnabled;
         int m_inputBufferSize;
         int m_inputSamplesRead;
         int m_latency;

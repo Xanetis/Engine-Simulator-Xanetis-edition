@@ -30,6 +30,14 @@ namespace es_script {
                 ? m_boostCurve->generate(context)
                 : nullptr;
 
+            // Script floats arrive as double; the sound layer uses float.
+            parameters.sound.whistleFrequency = (float)m_whistleFrequency;
+            parameters.sound.whistleVolume = (float)m_whistleVolume;
+            parameters.sound.whooshVolume = (float)m_whooshVolume;
+            parameters.sound.bovVolume = (float)m_bovVolume;
+            parameters.sound.flutterVolume = (float)m_flutterVolume;
+            parameters.sound.twin = m_twin;
+
             ForcedInduction *fi = new ForcedInduction;
             fi->initialize(parameters);
 
@@ -51,6 +59,12 @@ namespace es_script {
             addInput("intercooler_efficiency", &m_parameters.intercoolerEfficiency);
             addInput("ambient_temperature", &m_parameters.ambientTemperature);
             addInput("backpressure_ratio", &m_parameters.backpressureRatio);
+            addInput("whistle_frequency", &m_whistleFrequency);
+            addInput("whistle_volume", &m_whistleVolume);
+            addInput("whoosh_volume", &m_whooshVolume);
+            addInput("bov_volume", &m_bovVolume);
+            addInput("flutter_volume", &m_flutterVolume);
+            addInput("twin", &m_twin);
 
             ObjectReferenceNode<ForcedInductionNode>::registerInputs();
         }
@@ -64,6 +78,12 @@ namespace es_script {
 
         bool m_supercharger = false;
         FunctionNode *m_boostCurve = nullptr;
+        double m_whistleFrequency = 2950.0;
+        double m_whistleVolume = 1.0;
+        double m_whooshVolume = 1.0;
+        double m_bovVolume = 1.0;
+        double m_flutterVolume = 1.0;
+        bool m_twin = false;
         ForcedInduction::Parameters m_parameters;
     };
 
