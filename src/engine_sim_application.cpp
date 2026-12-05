@@ -490,6 +490,16 @@ void EngineSimApplication::loadEngine(
     for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
         ImpulseResponse *response = engine->getExhaustSystem(i)->getImpulseResponse();
 
+        if (response->isGenerated()) {
+            m_simulator->synthesizer().initializeImpulseResponse(
+                response->getSamples().data(),
+                (unsigned int)response->getSamples().size(),
+                response->getVolume(),
+                i
+            );
+            continue;
+        }
+
         ysWindowsAudioWaveFile waveFile;
         waveFile.OpenFile(response->getFilename().c_str());
         waveFile.InitializeInternalBuffer(waveFile.GetSampleCount());

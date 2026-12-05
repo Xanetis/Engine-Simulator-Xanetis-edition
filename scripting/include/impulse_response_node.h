@@ -19,7 +19,7 @@ namespace es_script {
         ImpulseResponseNode() { /* void */ }
         virtual ~ImpulseResponseNode() { /* void */ }
 
-        ImpulseResponse *generate(EngineContext *context) {
+        virtual ImpulseResponse *generate(EngineContext *context) {
             ImpulseResponse *existingIr = context->getImpulseResponse(this);
             if (existingIr != nullptr) {
                 return existingIr;

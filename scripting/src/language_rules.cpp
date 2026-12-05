@@ -14,6 +14,7 @@
 #include "../include/transmission_node.h"
 #include "../include/throttle_nodes.h"
 #include "../include/forced_induction_node.h"
+#include "../include/pipe_impulse_response_node.h"
 
 es_script::LanguageRules::LanguageRules() {
     /* void */
@@ -174,6 +175,7 @@ void es_script::LanguageRules::registerBuiltinNodeTypes() {
     registerBuiltinType<DirectThrottleLinkageNode>("__engine_sim__direct_throttle_linkage");
     registerBuiltinType<GovernorNode>("__engine_sim__governor");
     registerBuiltinType<ForcedInductionNode>("__engine_sim__forced_induction");
+    registerBuiltinType<PipeImpulseResponseNode>("__engine_sim__pipe_impulse_response");
     registerBuiltinType<NoForcedInductionNode>("__engine_sim__no_forced_induction");
 
     // String operations

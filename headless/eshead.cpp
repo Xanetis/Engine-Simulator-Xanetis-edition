@@ -22,6 +22,7 @@
 //
 // Trace columns: t, audio index, rpm, throttle, MAP kPa, intake flow, gear, km/h,
 // clutch, boost bar, spool bar, charge temp C, BOV venting (0/1).
+// ESDUMPIR=<path prefix> writes generated exhaust IRs to <prefix>_<i>.wav.
 // Stems: ESENGVOL=0 renders the turbo layer alone, ESTURBOVOL=0 the engine alone.
 // Environment: ESTRACE=1 per-frame trace, ESVOL=x synth volume, ESDBG=1 chamber debug.
 //
@@ -222,7 +223,17 @@ int main(int argc, char **argv) {
     for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
         ImpulseResponse *r = engine->getExhaustSystem(i)->getImpulseResponse();
         std::vector<int16_t> ir;
-        if (!loadWav16(r->getFilename(), ir)) {
+        if (r->isGenerated()) {
+            ir = r->getSamples();
+            std::printf("Exhaust %d: generated IR %s (%zu samples, volume %.4f)\n",
+                i, r->getFilename().c_str(), ir.size(), r->getVolume());
+            if (std::getenv("ESDUMPIR")) {
+                const std::string fn = std::string(std::getenv("ESDUMPIR")) + "_" + std::to_string(i) + ".wav";
+                writeWav(fn, ir);
+                std::printf("  dumped to %s\n", fn.c_str());
+            }
+        }
+        else if (!loadWav16(r->getFilename(), ir)) {
             std::printf("IR load failed: %s\n", r->getFilename().c_str());
             return 4;
         }

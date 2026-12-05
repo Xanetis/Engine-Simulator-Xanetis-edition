@@ -15,3 +15,13 @@ void ImpulseResponse::initialize(
     m_filename = filename;
     m_volume = volume;
 }
+
+void ImpulseResponse::initializeGenerated(
+    const std::vector<int16_t> &samples,
+    double volume,
+    const std::string &label)
+{
+    m_samples = samples;
+    m_volume = volume;
+    m_filename = label;
+}

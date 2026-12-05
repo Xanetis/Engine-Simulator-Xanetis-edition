@@ -59,6 +59,7 @@ add_library(engine-sim STATIC
     src/direct_throttle_linkage.cpp
     src/dynamometer.cpp
     src/engine.cpp
+    src/exhaust_ir_generator.cpp
     src/exhaust_system.cpp
     src/feedback_comb_filter.cpp
     src/filter.cpp
@@ -105,6 +106,7 @@ add_library(engine-sim STATIC
     include/direct_throttle_linkage.h
     include/dynamometer.h
     include/engine.h
+    include/exhaust_ir_generator.h
     include/exhaust_system.h
     include/feedback_comb_filter.h
     include/filter.h
@@ -169,6 +171,7 @@ if (PIRANHA_ENABLED)
         scripting/include/exhaust_system_node.h
         scripting/include/intake_node.h
         scripting/include/forced_induction_node.h
+        scripting/include/pipe_impulse_response_node.h
         scripting/include/function_node.h
         scripting/include/ignition_module_node.h
         scripting/include/ignition_wire_node.h

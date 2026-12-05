@@ -704,6 +704,118 @@ public node supercharger {
         );
 }
 
+// Exhaust from pipe geometry (Xan & Claude)
+//
+// pipe_impulse_response: the exhaust sound colouring (IR) computed from the
+// pipe instead of a recorded .wav: quarter-wave resonances from the length
+// (hot gas, ~480 m/s: 3 m -> ~40 Hz drone, 0.6 m -> ~200 Hz), radiation and
+// losses from the diameter, muffler / cat / resonator / ambience amounts 0..1.
+public node pipe_impulse_response => __engine_sim__pipe_impulse_response {
+    input length [float]: 3.0 * units.m;
+    input diameter [float]: 2.5 * units.inch;
+    input muffler [float]: 0.0;
+    input cat [float]: 0.0;
+    input resonator [float]: 0.0;
+    input reverb [float]: 0.0;
+    input speed_of_sound [float]: 480.0;
+    input volume [float]: 1.0;
+    alias output __out [impulse_response_channel];
+}
+
+// exhaust_pipe: a complete exhaust system from the same geometry (gas volume,
+// cross-section and outlet restriction follow the pipe, cat and muffler).
+// Use it in place of exhaust_system(...).
+public node exhaust_pipe {
+    input length: 3.0 * units.m;
+    input diameter: 2.5 * units.inch;
+    input muffler: 0.0;
+    input cat: 0.0;
+    input resonator: 0.0;
+    input reverb: 0.0;
+    input audio_volume: 1.0;
+    input primary_tube_length: 10.0 * units.inch;
+    input primary_flow_rate: k_carb(300.0);
+    input velocity_decay: 1.0;
+    input forced_induction: no_forced_induction();
+    input outlet_flow_rate:
+        k_carb(
+            1400.0
+            * (diameter / (2.5 * units.inch)) * (diameter / (2.5 * units.inch))
+            * (1.0 - 0.25 * cat)
+            * (1.0 - 0.35 * muffler));
+    alias output __out:
+        exhaust_system(
+            length: length,
+            collector_cross_section_area: circle_area(diameter / 2.0),
+            outlet_flow_rate: outlet_flow_rate,
+            primary_tube_length: primary_tube_length,
+            primary_flow_rate: primary_flow_rate,
+            audio_volume: audio_volume,
+            velocity_decay: velocity_decay,
+            impulse_response:
+                pipe_impulse_response(
+                    length: length,
+                    diameter: diameter,
+                    muffler: muffler,
+                    cat: cat,
+                    resonator: resonator,
+                    reverb: reverb),
+            forced_induction: forced_induction
+        );
+}
+
+// Presets
+public node short_pipe_exhaust {
+    input length: 0.6 * units.m;
+    input diameter: 2.5 * units.inch;
+    input audio_volume: 1.0;
+    input primary_tube_length: 10.0 * units.inch;
+    input primary_flow_rate: k_carb(300.0);
+    input forced_induction: no_forced_induction();
+    alias output __out:
+        exhaust_pipe(
+            length: length, diameter: diameter, muffler: 0.0, cat: 0.0,
+            audio_volume: audio_volume,
+            primary_tube_length: primary_tube_length,
+            primary_flow_rate: primary_flow_rate,
+            forced_induction: forced_induction);
+}
+
+public node straight_pipe_exhaust {
+    input length: 3.0 * units.m;
+    input diameter: 2.5 * units.inch;
+    input audio_volume: 1.0;
+    input primary_tube_length: 10.0 * units.inch;
+    input primary_flow_rate: k_carb(300.0);
+    input forced_induction: no_forced_induction();
+    alias output __out:
+        exhaust_pipe(
+            length: length, diameter: diameter, muffler: 0.0, cat: 0.0,
+            audio_volume: audio_volume,
+            primary_tube_length: primary_tube_length,
+            primary_flow_rate: primary_flow_rate,
+            forced_induction: forced_induction);
+}
+
+public node street_exhaust {
+    input length: 3.5 * units.m;
+    input diameter: 2.5 * units.inch;
+    input muffler: 0.7;
+    input resonator: 0.5;
+    input audio_volume: 1.0;
+    input primary_tube_length: 10.0 * units.inch;
+    input primary_flow_rate: k_carb(300.0);
+    input forced_induction: no_forced_induction();
+    alias output __out:
+        exhaust_pipe(
+            length: length, diameter: diameter, muffler: muffler, cat: 1.0,
+            resonator: resonator,
+            audio_volume: audio_volume,
+            primary_tube_length: primary_tube_length,
+            primary_flow_rate: primary_flow_rate,
+            forced_induction: forced_induction);
+}
+
 // Ignition Module
 public node ignition_module => __engine_sim__ignition_module {
     input timing_curve [function];
