@@ -42,6 +42,13 @@ namespace {
             a1 = -2 * cw / a0; a2 = (1 - alpha) / a0;
         }
 
+        void bandPass(double fc, double q, double fs) {
+            const double w0 = 2 * Pi * fc / fs, alpha = std::sin(w0) / (2 * q), cw = std::cos(w0);
+            const double a0 = 1 + alpha;
+            b0 = alpha / a0; b1 = 0; b2 = -alpha / a0;
+            a1 = -2 * cw / a0; a2 = (1 - alpha) / a0;
+        }
+
         double f(double x) {
             const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
             x2 = x1; x1 = x; y2 = y1; y1 = y;
@@ -69,14 +76,16 @@ std::vector<int16_t> ExhaustIrGenerator::generate(const Parameters &p, double *v
     // ---- waveguide -----------------------------------------------------------
     const double roundTrip = 2.0 * length / c * fs;  // [samples]
 
-    // Tailpipe: reflects (inverted) below ~ka = 0.6, radiates above. A muffler
-    // at the end absorbs part of the reflected wave.
+    // Tailpipe: reflects (inverted) below ~ka = 0.6, radiates above. The fast
+    // exhaust jet (Mach ~0.1-0.3 under load) weakens the low-frequency reflection
+    // a lot compared with still air, so the resonances are broad and much of the
+    // bass radiates. A muffler at the end absorbs part of the reflected wave.
     OnePoleLowPass openLp;
     openLp.set(clampd(0.6 * c / (2 * Pi * radius), 300.0, 8000.0), fs);
-    const double gOpen = 0.97 * (1.0 - 0.7 * muffler);
+    const double gOpen = 0.70 * (1.0 - 0.6 * muffler);
 
     // Engine side: valves/collector reflect in phase; a cat absorbs some of it.
-    const double rSource = 0.92 * (1.0 - 0.35 * cat);
+    const double rSource = 0.85 * (1.0 - 0.35 * cat);
 
     // Wall losses for the round trip: broadband + high-frequency.
     const double gLoss = std::exp(-0.012 * 2.0 * length / dRatio);
@@ -105,17 +114,47 @@ std::vector<int16_t> ExhaustIrGenerator::generate(const Parameters &p, double *v
         const double arriving = input + rSource * returning;
         const double r = -gOpen * openLp.f(arriving);
         reflected[i] = r;
-        out[i] = arriving + r;  // pressure radiated at the tailpipe
+
+        // Listener close to the tailpipe (how exhausts are recorded): near-field
+        // pressure follows the in-pipe wave, so the low end is only partly
+        // cancelled by the reflection (far field would be arriving + r).
+        out[i] = arriving + 0.5 * r;
     }
 
     // ---- pipe tone -----------------------------------------------------------
-    // One-way travel also loses the top end (wall friction, bends, the gas
-    // turbulence the synthesizer injects is mostly absorbed): longer and
-    // narrower pipes sound darker.
+    // One-way travel loses some of the top end (wall friction, bends): longer
+    // and narrower pipes sound darker.
     {
         Biquad tone;
-        tone.lowPass(clampd(2200.0 / std::sqrt(length) * std::sqrt(dRatio), 400.0, 6000.0), 0.6, fs);
+        tone.lowPass(clampd(6000.0 / std::sqrt(length) * std::sqrt(dRatio), 1500.0, 10000.0), 0.5, fs);
         for (double &v : out) v = tone.f(v);
+    }
+
+    // ---- metal pipe walls -------------------------------------------------------
+    // The steel shell rings in a few lightly damped modes (2-6 kHz, lower for
+    // wider pipes): the hard, metallic edge of an open exhaust. Damped by the
+    // muffler packing.
+    {
+        const double metal = 1.0 - muffler;
+        if (metal > 0.001) {
+            double peak = 0;
+            for (double v : out) peak = std::max(peak, std::abs(v));
+
+            const double scaleF = std::pow(1.0 / dRatio, 0.3);
+            const double modes[] = { 2300.0, 3650.0, 5200.0 };
+            const double levels[] = { 1.0, 0.7, 0.45 };
+            std::vector<double> ring(n, 0.0);
+            for (int k = 0; k < 3; ++k) {
+                Biquad mode;
+                mode.bandPass(modes[k] * scaleF, 18.0, fs);
+                for (int i = 0; i < n; ++i) ring[i] += levels[k] * mode.f(out[i]);
+            }
+
+            double ringPeak = 0;
+            for (double v : ring) ringPeak = std::max(ringPeak, std::abs(v));
+            const double g = (ringPeak > 0) ? 0.22 * metal * peak / ringPeak : 0.0;
+            for (int i = 0; i < n; ++i) out[i] += g * ring[i];
+        }
     }
 
     // ---- muffler ----------------------------------------------------------------
