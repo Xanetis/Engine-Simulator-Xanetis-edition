@@ -1,0 +1,74 @@
+# README for AI agents
+
+Read this before changing code here. Human-facing overview: [README.md](README.md).
+
+## What this is
+A fork of Engine Simulator (AngeTheGreat, MIT, C++17, Windows/MSVC only) used to produce engine sounds.
+The fork adds: forced induction, a turbo sound layer, exhaust impulse responses computed from pipe geometry,
+non-linear exhaust "rasp", overrun afterfire, a soft limiter, F5 WAV recording and a headless harness.
+Engines are written in the `.mr` script language (piranha); library in `es/`, engines in `assets/engines/`.
+
+## Map of the fork's code
+
+| Area | Files |
+|---|---|
+| Forced induction model | `include/forced_induction.h`, `src/forced_induction.cpp` (spool, BOV, surge, charge temperature, backpressure, sound controls) |
+| Wiring into the physics | `Engine::updateForcedInduction` (`src/engine.cpp`), called once per step in `PistonEngineSimulator::simulateStep_`; `Intake` inlet pressure/temperature, `ExhaustSystem` outlet pressure |
+| Turbo sound | `include/turbo_sound.h`, `src/turbo_sound.cpp` |
+| Pipe impulse responses | `include/exhaust_ir_generator.h`, `src/exhaust_ir_generator.cpp`; `ImpulseResponse` can hold generated samples |
+| Rasp | `include/rasp_filter.h` (per exhaust channel, inside `Synthesizer::renderAudio`) |
+| Afterfire | `include/afterfire.h`, `src/afterfire.cpp`, used in `PistonEngineSimulator::writeToSynthesizer` |
+| Synthesizer changes | `src/synthesizer.cpp`: aux control channels, turbo mix after the leveler, soft knee, engine/turbo stem volumes |
+| Script bindings | `scripting/include/forced_induction_node.h`, `pipe_impulse_response_node.h`, `exhaust_system_node.h`, `intake_node.h`; registration in `scripting/src/language_rules.cpp`; `.mr` declarations in `es/objects/objects.mr` (also `units.bar`) |
+| UI | `src/right_gauge_cluster.cpp` (BOOST / VACUUM gauge), `src/engine_sim_application.cpp` (F5 recording) |
+| Harness | `headless/eshead.cpp`, scenarios in `headless/scenarios/` |
+| Run folder | `scripts/make-run-folder.ps1` |
+
+## Invariants: keep these true
+- Every new feature defaults to off (`0`, `no_forced_induction()`, no generated IR). Existing engine scripts must
+  behave exactly as before. When a change should not affect them, check that a naturally aspirated render is
+  bit-identical before and after (`eshead` + file hash).
+- Synthesizer input channels: `[audio channels: one per exhaust system][aux 0: engine load = manifold pressure / 1 atm][aux 1..4: turbo spool, load, vent, surge]`.
+  Control signals go through these channels so they stay sample-aligned with the exhaust audio
+  (do not pass them via shared variables: the audio thread runs ~100 ms behind the physics).
+- The turbo layer, rasp and afterfire levels are relative to the leveled engine (≈ 0.7 × leveler target RMS).
+- Afterfire uses a fixed-seed RNG: renders are repeatable. Keep it deterministic.
+- `Simulator::startFixedFrame(dt)` is what makes the harness deterministic; the app uses `startFrame`.
+- Script floats arrive as `double` through `addInput`; never bind them to `float` members (stage in a double).
+
+## Build and test loop
+- Toolchain: Visual Studio 2022+ (MSVC), CMake (4.x needs `"-DCMAKE_POLICY_VERSION_MINIMUM=3.5"`),
+  vcpkg (`sdl2`, `sdl2-image` x64-windows; `boost-filesystem` x64-windows-static-md), win_flex_bison.
+  `-DDISCORD_ENABLED=OFF`. Full command in README.md.
+- Build targets: `engine-sim-app` and `eshead`. Then `scripts/make-run-folder.ps1`; run from `run\bin`
+  (paths `../es`, `../assets`, `../basic` are relative to the working directory).
+- After editing `es/` or `assets/`, the run folder needs updating (rerun the script with `-KeepAssets` to keep a
+  modified `main.mr`).
+- Prefer the harness over driving the GUI: `eshead <top.mr> <scenario> [out.wav]`. `sweep a b step settle` is a
+  full-throttle dyno (use settle >= 2 s for turbo engines; sweep in 100–500 rpm steps, 1000 rpm steps hide detail).
+  Env: `ESTRACE=1` (per-frame trace incl. boost/spool/charge temp/BOV), `ESAFTER=1` (exhaust heat, overrun, pop
+  count), `ESENGVOL=0` / `ESTURBOVOL=0` (stems), `ESDUMPIR=<prefix>` (write generated IRs).
+- You cannot listen. Judge sound by measurement and say so: FFT band shares (20–200, 200–500, 500–1500,
+  1500–5000, 5000–16000 Hz), spectral centroid, RMS in time windows, transient counts (2 ms envelope vs a
+  60 ms median), and stems instead of file differences when the physics differs between variants. The final
+  judgement on how it sounds belongs to the human.
+
+## Pitfalls (each of these has already cost time)
+- `<windows.h>` defines `min`/`max` macros: write `(std::max)(a, b)` in headers and new code.
+- PowerShell 5.1 splits `-DNAME=3.5` arguments: quote every `-D...` argument.
+- When patching C++ string literals containing `\n` from a script, the escape can turn into a real newline.
+  Use a proper editor/patch tool for those lines.
+- `function(r)` curves in `.mr` are sampled with a triangle filter of radius `r`: sample spacing must be <= `r`,
+  otherwise the value in the gaps is 0 (this once created a fake power hole).
+- `idle_throttle_plate_position` is very sensitive (0.0005 ≈ 200 rpm).
+- The simulator overestimates naturally aspirated torque; calibrations to real figures are documented in each
+  engine's header. Restricting a turbo engine via `intake_flow_rate` also cuts turbo drive (the model uses
+  manifold/inlet pressure as load); use runner, head or exhaust flow instead.
+- Replacing text in scenario files: lines like `run 3.0` occur several times (also at idle).
+- Delta-studio reads raw input; injected input (no device handle) goes to a virtual device. In the GUI, `A`
+  toggles ignition: check its state before cranking.
+
+## Ideas not done yet
+Turbo restrictor parameter (choked compressor flow), anti-lag, turbine keeping some speed on overrun,
+gearbox whine, branched exhausts (X/H-pipe), dyno CSV export, warning for sparse `function()` curves,
+a permanent REC indicator.

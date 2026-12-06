@@ -1,0 +1,66 @@
+log 0
+throttlerc 0.04
+ign 1
+starter 1
+run 2.6
+starter 0
+run 3.0
+throttle 0.4
+run 0.18
+throttle 0
+run 1.2
+throttle 0.5
+run 0.22
+throttle 0
+run 1.6
+# clutch in, first gear, hold revs for launch
+clutchrc 0.001
+clutch 0
+run 0.3
+gear 0
+run 0.3
+throttle 0.2
+run 0.7
+clutchrc 0.2
+clutch 1
+throttle 0.55
+run 0.5
+throttle 1
+run 2.35
+# shift 1-2
+throttle 0
+clutchrc 0.001
+clutch 0
+run 0.25
+gear 1
+run 0.15
+clutchrc 0.08
+clutch 1
+throttle 1
+run 2.85
+# shift 2-3
+throttle 0
+clutchrc 0.001
+clutch 0
+run 0.25
+gear 2
+run 0.15
+clutchrc 0.08
+clutch 1
+throttle 1
+run 4.6
+# lift in 3rd, coast down
+throttle 0
+run 9.0
+# downshift 3-2
+clutchrc 0.001
+clutch 0
+run 0.1
+throttle 0.7
+run 0.15
+throttle 0
+gear 1
+run 0.15
+clutchrc 0.12
+clutch 1
+run 7.0

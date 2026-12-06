@@ -1,0 +1,448 @@
+// Mitsubishi Lancer Evolution VI / "6.5" Group A (WRC 1999-2001), 4G63T
+// Xan & Claude. Built on the Xan & Claude fork of Engine Simulator
+// (turbocharger + exhaust_pipe nodes); the stock app will not compile it.
+//
+// Data used:
+// - 4G63T: 1997 cc, bore 85.0 x stroke 88.0 mm, rod 150 mm, CR 8.8:1,
+//   DOHC 16V, single twin-scroll turbo, firing order 1-3-4-2.
+// - Group A rally car: 34 mm turbo inlet restrictor, ~290-300 hp @ 6000 rpm,
+//   ~510 Nm @ 3500 rpm, redline ~7000, 6-speed sequential, 3-plate clutch,
+//   min. weight 1230 kg. Catalytic converter mandatory in WRC since 1993.
+// - NO anti-lag ("misfire") yet: planned as a separate C++ feature.
+// Calibration: the simulator overestimates NA torque, so the boost curve is
+// set to what lands on the real torque curve (~1 bar gauge in the sim), not
+// to the real boost the car ran. The 34 mm restrictor is approximated by the
+// exhaust primary flow limit (turbine housing), which chokes the top end.
+// Values marked [est] are estimates for the simulator, not factory data.
+// Fork harness dyno (2026-12-06): 508 Nm @ 3500, 295 PS @ 6000-6500,
+// 290 PS @ 7000, idle ~1220 rpm. Car: ~510 Nm @ 3500, ~300 PS @ 6000.
+
+import "engine_sim.mr"
+
+units units()
+constants constants()
+impulse_response_library ir_lib()
+label cycle(2 * 360 * units.deg)
+
+private node wires {
+    output wire1: ignition_wire();
+    output wire2: ignition_wire();
+    output wire3: ignition_wire();
+    output wire4: ignition_wire();
+}
+
+private node evo_ignition {
+    input wires;
+    input timing_curve;
+    input rev_limit: 7500 * units.rpm;
+    alias output __out:
+        ignition_module(
+            timing_curve: timing_curve,
+            rev_limit: rev_limit,
+            limiter_duration: 0.05 // [est] hard rally cut
+        )
+            // 1 3 4 2
+            .connect_wire(wires.wire1, (0.0 / 4.0) * cycle)
+            .connect_wire(wires.wire3, (1.0 / 4.0) * cycle)
+            .connect_wire(wires.wire4, (2.0 / 4.0) * cycle)
+            .connect_wire(wires.wire2, (3.0 / 4.0) * cycle);
+}
+
+private node evo_camshaft_builder {
+    input intake_lobe_profile;
+    input exhaust_lobe_profile;
+    input intake_lobe_center: 110 * units.deg;
+    input exhaust_lobe_center: 112 * units.deg;
+    input advance: 0.0 * units.deg;
+    input base_radius: 16.0 * units.mm; // [est]
+
+    output intake_cam: _intake_cam;
+    output exhaust_cam: _exhaust_cam;
+
+    camshaft_parameters params(
+        advance: advance,
+        base_radius: base_radius
+    )
+
+    camshaft _intake_cam(params, lobe_profile: intake_lobe_profile)
+    camshaft _exhaust_cam(params, lobe_profile: exhaust_lobe_profile)
+
+    label rot(180 * units.deg)
+    label rot360(360 * units.deg)
+
+    // lobes listed by cylinder 1..4, firing order 1 3 4 2
+    _exhaust_cam
+        .add_lobe((rot360 - exhaust_lobe_center) + 0 * rot) // 1
+        .add_lobe((rot360 - exhaust_lobe_center) + 3 * rot) // 2
+        .add_lobe((rot360 - exhaust_lobe_center) + 1 * rot) // 3
+        .add_lobe((rot360 - exhaust_lobe_center) + 2 * rot) // 4
+
+    _intake_cam
+        .add_lobe(rot360 + intake_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 + intake_lobe_center + 3 * rot) // 2
+        .add_lobe(rot360 + intake_lobe_center + 1 * rot) // 3
+        .add_lobe(rot360 + intake_lobe_center + 2 * rot) // 4
+}
+
+private node evo_head {
+    input intake_camshaft;
+    input exhaust_camshaft;
+    // 499.4 cc per cylinder, CR 8.8:1 -> 499.4 / 7.8 = 64.0 cc
+    input chamber_volume: 64.0 * units.cc;
+    input intake_runner_volume: 130.0 * units.cc; // [est]
+    input intake_runner_cross_section_area: 1.7 * units.inch * 1.7 * units.inch; // [est]
+    input exhaust_runner_volume: 60.0 * units.cc; // [est]
+    input exhaust_runner_cross_section_area: 1.4 * units.inch * 1.4 * units.inch; // [est]
+
+    input flow_attenuation: 1.0;
+    input lift_scale: 1.0;
+    input flip_display: false;
+    alias output __out: head;
+
+    // [est] ported rally head, cfm @ 28 inH2O per cylinder, 2 x 34 mm intake
+    function intake_flow(50 * units.thou)
+    intake_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 40 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 86 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 132 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 172 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 205 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 228 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 243 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 252 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 257 * flow_attenuation)
+
+    // [est] 2 x 30 mm exhaust
+    function exhaust_flow(50 * units.thou)
+    exhaust_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 32 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 70 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 106 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 138 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 162 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 178 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 188 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 194 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 197 * flow_attenuation)
+
+    generic_cylinder_head head(
+        chamber_volume: chamber_volume,
+        intake_runner_volume: intake_runner_volume,
+        intake_runner_cross_section_area: intake_runner_cross_section_area,
+        exhaust_runner_volume: exhaust_runner_volume,
+        exhaust_runner_cross_section_area: exhaust_runner_cross_section_area,
+
+        intake_port_flow: intake_flow,
+        exhaust_port_flow: exhaust_flow,
+        valvetrain: standard_valvetrain(
+            intake_camshaft: intake_camshaft,
+            exhaust_camshaft: exhaust_camshaft
+        ),
+        flip_display: flip_display
+    )
+}
+
+private node turbulence_to_flame_speed_ratio {
+    alias output __out:
+        function(5.0)
+            .add_sample(0.0, 3.0)
+            .add_sample(5.0, 1.5 * 5.0)
+            .add_sample(10.0, 1.75 * 10.0)
+            .add_sample(15.0, 2.0 * 15.0)
+            .add_sample(20.0, 2.0 * 20.0)
+            .add_sample(25.0, 2.0 * 25.0)
+            .add_sample(30.0, 2.0 * 30.0)
+            .add_sample(35.0, 2.0 * 35.0)
+            .add_sample(40.0, 2.0 * 40.0)
+            .add_sample(45.0, 2.0 * 45.0);
+}
+
+public node mitsubishi_4g63t_groupA {
+    alias output __out: engine;
+
+    wires wires()
+
+    engine engine(
+        name: "Mitsubishi 4G63T Evo 6.5 Group A [I4]",
+        starter_torque: 120 * units.lb_ft,
+        starter_speed: 250 * units.rpm,
+        redline: 7000 * units.rpm,
+        throttle_gamma: 2.0,
+        fuel: fuel(
+            max_burning_efficiency: 1.0,
+            turbulence_to_flame_speed_ratio: turbulence_to_flame_speed_ratio()
+        ),
+        hf_gain: 0.01,
+        noise: 1.0,
+        jitter: 0.3,
+        simulation_frequency: 10000
+    )
+
+    label stroke(88.0 * units.mm)
+    label bore(85.0 * units.mm)
+    label rod_length(150.0 * units.mm)
+    label rod_mass(560 * units.g)            // [est] forged
+    label compression_height(30.0 * units.mm) // [est]
+    label crank_mass(13 * units.kg)          // [est]
+    label flywheel_mass(4 * units.kg)        // [est] small 3-plate clutch
+    label flywheel_radius(5 * units.inch)
+
+    label crank_moment(
+        disk_moment_of_inertia(mass: crank_mass, radius: stroke / 2)
+    )
+    label flywheel_moment(
+        disk_moment_of_inertia(mass: flywheel_mass, radius: flywheel_radius)
+    )
+    label other_moment( // cams, belt, pulleys [est]
+        disk_moment_of_inertia(mass: 8 * units.kg, radius: 6.0 * units.cm)
+    )
+
+    crankshaft c0(
+        throw: stroke / 2,
+        flywheel_mass: flywheel_mass,
+        mass: crank_mass,
+        friction_torque: 6.0 * units.lb_ft,
+        moment_of_inertia:
+            crank_moment + flywheel_moment + other_moment,
+        position_x: 0.0,
+        position_y: 0.0,
+        tdc: constants.pi / 2
+    )
+
+    // flat-plane I4, 1 3 4 2
+    rod_journal rj0(angle: 0 * units.deg)
+    rod_journal rj1(angle: 540 * units.deg)
+    rod_journal rj2(angle: 180 * units.deg)
+    rod_journal rj3(angle: 360 * units.deg)
+
+    c0
+        .add_rod_journal(rj0)
+        .add_rod_journal(rj1)
+        .add_rod_journal(rj2)
+        .add_rod_journal(rj3)
+
+    piston_parameters piston_params(
+        mass: (430 + 110) * units.g, // [est] forged piston + pin/rings
+        blowby: 0,
+        compression_height: compression_height,
+        wrist_pin_position: 0 * units.mm,
+        displacement: 0.0
+    )
+
+    connecting_rod_parameters cr_params(
+        mass: rod_mass,
+        moment_of_inertia: rod_moment_of_inertia(
+            mass: rod_mass,
+            length: rod_length
+        ),
+        center_of_mass: 0.0,
+        length: rod_length
+    )
+
+    cylinder_bank_parameters bank_params(
+        bore: bore,
+        deck_height: stroke / 2 + rod_length + compression_height
+    )
+
+    // Boost target at full load. Spacing = filter radius (500 rpm).
+    function boost_curve(500 * units.rpm)
+    boost_curve
+        .add_sample(0 * units.rpm, 0.0)
+        .add_sample(500 * units.rpm, 0.0)
+        .add_sample(1000 * units.rpm, 0.0)
+        .add_sample(1500 * units.rpm, 0.05 * units.bar)
+        .add_sample(2000 * units.rpm, 0.35 * units.bar)
+        .add_sample(2500 * units.rpm, 0.70 * units.bar)
+        .add_sample(3000 * units.rpm, 1.00 * units.bar)
+        .add_sample(3500 * units.rpm, 1.10 * units.bar)
+        .add_sample(4000 * units.rpm, 1.05 * units.bar)
+        .add_sample(4500 * units.rpm, 1.00 * units.bar)
+        .add_sample(5000 * units.rpm, 1.00 * units.bar)
+        .add_sample(5500 * units.rpm, 1.00 * units.bar)
+        .add_sample(6000 * units.rpm, 1.00 * units.bar)
+        .add_sample(6500 * units.rpm, 1.00 * units.bar)
+        .add_sample(7000 * units.rpm, 1.00 * units.bar)
+        .add_sample(7500 * units.rpm, 1.00 * units.bar)
+        .add_sample(8000 * units.rpm, 1.00 * units.bar)
+
+    turbocharger turbo(
+        boost_curve: boost_curve,
+        spool_up_time: 0.7 * units.sec,        // [est] restricted rally turbo, no ALS
+        spool_down_time: 1.5 * units.sec,      // [est]
+        bov_vent_time: 0.12 * units.sec,
+        bov_volume: 0.6,                       // [est] mostly recirculated
+        compressor_efficiency: 0.70,           // [est]
+        intercooler_efficiency: 0.75,          // [est] big front-mount + spray
+        backpressure_ratio: 1.3,               // [est] small twin-scroll housing
+        twin: false
+    )
+
+    // 34 mm restrictor -> compressor -> intercooler -> throttle -> plenum.
+    intake intake(
+        forced_induction: turbo,
+        plenum_volume: 2.5 * units.L,                // [est]
+        plenum_cross_section_area: 40.0 * units.cm2, // [est]
+        intake_flow_rate: k_carb(600.0),             // [est]
+        runner_flow_rate: k_carb(260.0),             // [est]
+        runner_length: 9.0 * units.inch,             // [est]
+        idle_flow_rate: k_carb(0.0),
+        idle_throttle_plate_position: 0.997,
+        velocity_decay: 0.5
+    )
+
+    // Twin-scroll manifold -> turbine -> 3" pipe, race cat, rally silencer.
+    exhaust_pipe exhaust0(
+        length: 3.0 * units.m,                // [est] rear exit
+        diameter: 3.0 * units.inch,
+        muffler: 0.2,
+        cat: 0.5,
+        resonator: 0.0,
+        reverb: 0.1,
+        rasp: 0.7,
+        afterfire: 0.6,                       // overrun pops (not anti-lag)
+        audio_volume: 1.0,
+        primary_tube_length: 8.0 * units.inch,
+        // [est] small twin-scroll turbine housing. Its flow limit also stands
+        // in for the 34 mm restrictor choking the top end (no restrictor
+        // model in the fork yet): torque falls from ~3500 rpm as in the car.
+        primary_flow_rate: k_carb(55.0),
+        forced_induction: turbo
+    )
+
+    label runner(1.0 * units.inch)
+
+    cylinder_bank b0(bank_params, angle: 0)
+    b0
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.1)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj0,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire1,
+            primary_length: 3 * runner,
+            sound_attenuation: 0.95
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.05)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj1,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire2,
+            primary_length: 1 * runner,
+            sound_attenuation: 0.9
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.1)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj2,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire3,
+            primary_length: 1.5 * runner,
+            sound_attenuation: 1.0
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.05)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj3,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire4,
+            primary_length: 3.5 * runner,
+            sound_attenuation: 0.93
+        )
+
+    engine
+        .add_cylinder_bank(b0)
+
+    engine.add_crankshaft(c0)
+
+    // [est] ~250 deg advertised: restricted engines run near-stock duration
+    // (big overlap + turbine backpressure pushes the charge back out)
+    harmonic_cam_lobe intake_lobe(
+        duration_at_50_thou: 198 * units.deg,
+        gamma: 1.0,
+        lift: 9.0 * units.mm,
+        steps: 100
+    )
+
+    harmonic_cam_lobe exhaust_lobe(
+        duration_at_50_thou: 194 * units.deg,
+        gamma: 1.0,
+        lift: 8.5 * units.mm,
+        steps: 100
+    )
+
+    evo_camshaft_builder camshaft(
+        intake_lobe_profile: intake_lobe,
+        exhaust_lobe_profile: exhaust_lobe,
+        intake_lobe_center: 110 * units.deg,
+        exhaust_lobe_center: 112 * units.deg
+    )
+
+    b0.set_cylinder_head (
+        evo_head(
+            intake_camshaft: camshaft.intake_cam,
+            exhaust_camshaft: camshaft.exhaust_cam,
+            flow_attenuation: 1.0
+        )
+    )
+
+    // [est] boosted engine, moderate advance. Spacing = radius (1000 rpm).
+    function timing_curve(1000 * units.rpm)
+    timing_curve
+        .add_sample(0000 * units.rpm, 12 * units.deg)
+        .add_sample(1000 * units.rpm, 12 * units.deg)
+        .add_sample(2000 * units.rpm, 18 * units.deg)
+        .add_sample(3000 * units.rpm, 22 * units.deg)
+        .add_sample(4000 * units.rpm, 24 * units.deg)
+        .add_sample(5000 * units.rpm, 26 * units.deg)
+        .add_sample(6000 * units.rpm, 28 * units.deg)
+        .add_sample(7000 * units.rpm, 28 * units.deg)
+        .add_sample(8000 * units.rpm, 28 * units.deg)
+
+    engine.add_ignition_module(
+        evo_ignition(
+            wires: wires,
+            timing_curve: timing_curve,
+            rev_limit: 7500 * units.rpm
+        )
+    )
+}
+
+// Group A: 1230 kg minimum + crew, gravel 205/65 R15 (r ~ 324 mm) [est]
+private node evo_groupA_vehicle {
+    alias output __out:
+        vehicle(
+            mass: 1390 * units.kg,
+            drag_coefficient: 0.38,
+            cross_sectional_area: (69 * units.inch) * (44 * units.inch),
+            diff_ratio: 4.62,                 // [est] ~185 km/h at 7000 in 6th
+            tire_radius: 324 * units.mm,
+            rolling_resistance: 300 * units.N
+        );
+}
+
+// 6-speed sequential, 3-plate clutch. Ratios [est], gravel set.
+private node evo_groupA_transmission {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 600 * units.lb_ft
+        )
+        .add_gear(2.85)
+        .add_gear(2.13)
+        .add_gear(1.70)
+        .add_gear(1.40)
+        .add_gear(1.17)
+        .add_gear(1.00);
+}
+
+public node main {
+    set_engine(mitsubishi_4g63t_groupA())
+    set_vehicle(evo_groupA_vehicle())
+    set_transmission(evo_groupA_transmission())
+}

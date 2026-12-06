@@ -1,6 +1,19 @@
 import "engine_sim.mr"
 import "themes/default.mr"
-import "engines/atg-video-2/01_subaru_ej25_eh.mr"
+
+// Pick ONE engine: leave exactly one engine import without // in front,
+// save, then press Enter in the simulator (or restart it).
+
+// Xanetis edition engines
+import "engines/nissan/rb26dett_r32_turbo.mr"          // Nissan RB26DETT, stock twin turbo, afterfire
+// import "engines/nissan/rb26dett_r32.mr"             // Nissan RB26, naturally aspirated
+// import "engines/mitsubishi/lancer_evo65_groupA.mr"  // Mitsubishi 4G63T, Evo 6.5 Group A
+// import "engines/chrysler/hemi_426_charger69.mr"     // Chrysler 426 Street Hemi
+// import "engines/chrysler/hemi_426_charger69_pipes.mr" // 426 Hemi with pipe-geometry exhaust
+// import "engines/zero/zero_8age.mr"                  // fictional 3.2 V8, 13 000 rpm
+
+// Original Engine Simulator example
+// import "engines/atg-video-2/01_subaru_ej25_eh.mr"
 
 use_default_theme()
 main()

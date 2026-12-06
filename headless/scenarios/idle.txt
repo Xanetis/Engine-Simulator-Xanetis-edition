@@ -1,0 +1,6 @@
+log 1
+ign 1
+starter 1
+run 4.0
+starter 0
+run 6

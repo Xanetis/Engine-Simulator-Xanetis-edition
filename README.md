@@ -1,236 +1,135 @@
-# Engine Simulator
-![Alt text](docs/public/screenshots/screenshot_v01.png?raw=true)
----
-# Engine Simulator has moved!
+# Engine Simulator – Xanetis edition
 
-To get the newest releases of the game, [click here](https://github.com/Engine-Simulator/engine-sim-community-edition).
----
+A fork of [Engine Simulator](https://github.com/ange-yaghi/engine-sim) by **AngeTheGreat (Ange Yaghi)**
+that adds forced induction, turbo sounds, exhaust sound computed from pipe geometry, overrun pops and
+WAV recording. Made by Xanetis together with Claude (Anthropic) for engine sounds in music intros, and for fun.
 
-## What is this?
+All credit for the simulator itself goes to AngeTheGreat. The original README is kept in
+[docs/ORIGINAL_README.md](docs/ORIGINAL_README.md). This edition is based on `master` (85f7c3b, January 2023).
 
-This is a real-time internal combustion engine simulation **designed specifically to produce engine audio and simulate engine response characteristics.** It is NOT a scientific tool and cannot be expected to provide accurate figures for the purposes of engineering or engine tuning.
+![Boost / vacuum gauge on the RB26DETT](docs/images/boost_gauge.png)
 
-## How do I install it?
+## What's new
 
-This is a code repository and might not look like other software that you're used to downloading and installing (if you're not familiar with programming). To download a ready-to-use version of the application, navigate to the [releases page](https://github.com/ange-yaghi/engine-sim/releases), find the most recent release (ex. `v0.1.5a`), click "Assets" and download the .zip file with a name that starts with `engine-sim-build`. Unzip this file, then run `bin/engine-sim-app.exe`. The simulator should then start normally.
+**Forced induction** (`turbocharger`, `supercharger`)
+- Boost target from an rpm curve (wastegate / pulley setting), turbo lag (spool up/down), blow-off valve.
+- Charge temperature from compressor efficiency and intercooler, turbine backpressure on the exhaust.
+- Superchargers: belt-driven, no lag, bypass valve.
+- BOOST / VACUUM gauge in the app (psi or bar, follows your pressure units setting).
 
-Check out [our Frequently Asked Questions](https://github.com/ange-yaghi/engine-sim/wiki/Frequently-Asked-Questions) if you need more details.
+**Turbo sound**
+- Compressor whistle (one or two slightly detuned turbos), intake whoosh, blow-off "psssh".
+- No blow-off valve? Compressor surge flutter ("tiu-tiu-tiu"). Supercharger whine.
 
-## How do I use it?
+**Exhaust**
+- `exhaust_pipe(...)`: the exhaust sound (impulse response) is computed from pipe length, diameter,
+  muffler, catalytic converter, resonator and ambience instead of a recorded file, so a 0.6 m dump pipe and
+  a 4 m system with mufflers actually sound different. Pipe size also sets gas volume and flow restriction.
+- `rasp`: non-linear steepening of loud pulses, the tearing edge of an open pipe at full load.
+- `afterfire`: pops and crackles on overrun, strongest right after lifting off from a hard pull.
+- Soft limiter instead of hard clipping.
 
-The UI is extremely minimalistic and there are only a few controls used to interact with the engine:
+**Tools**
+- **F5 records the audio to WAV** (`run\recordings\`), exactly what you hear.
+- `eshead`: a headless harness. Runs a script of controls (ignition, throttle, gears, clutch, dyno sweeps)
+  and renders WAV, also as separate engine / turbo stems.
+- Keyboard input from macro tools (AutoHotkey, Stream Deck) works.
 
-| Key/Input | Action |
-| :---: | :---: |
-| A | Toggle ignition |
-| S | Hold for starter |
-| D | Enable dyno |
-| H | Enable RPM hold (see below for instructions) |
-| G + Scroll | Change hold speed |
-| F | Enter fullscreen mode |
-| I | Display dyno stats in the information panel |
-| Shift | Clutch (hold spacebar at the same time to slowly engage/disengage) |
-| Up Arrow | Up Gear | 
-| Down Arrow | Down Gear | 
-| Z + Scroll | Volume |
-| X + Scroll | Convolution Level |
-| C + Scroll | High frequency gain |
-| V + Scroll | Low frequency noise |
-| B + Scroll | High frequency noise |
-| N + Scroll | Simulation frequency |
-| M | Increase view layer |
-| , | Decrease view layer |
-| Enter | Reload engine script |
-| Escape | Exit the program |
-| Q, W, E, R | Change throttle position |
-| Space + Scroll | Fine throttle adjustment |
-| 1, 2, 3, 4, 5 | Simulation time warp |
-| Tab | Change screen |
+**Engines included** (`assets/engines`): Nissan RB26DETT (stock twin turbo) and RB26 NA, Mitsubishi 4G63T
+Evo 6.5 Group A, Chrysler 426 Street Hemi (also with pipe exhaust), and "Zero", a fictional 13 000 rpm V8.
+Plus all original examples.
 
-### Using the RPM hold
-The RPM hold feature will hold the engine at a specific RPM and also measure the engine's horsepower and torque at that RPM. You can enable RPM hold by pressing the `H` key. **You must then enable the dynomometer** (press the `D` key) in order for the RPM hold to take effect. To change the hold speed, hold the `G` key and scroll with the mouse wheel. The RPM hold will be shown on the `DYNO. SPEED` gauge in the lower left of the screen.
+## Building (Windows)
 
-## Why is the code so sloppy?
+You need Visual Studio 2022 or newer with "Desktop development with C++" (CMake comes with it).
 
-I wrote this to demo in a [YouTube video](https://youtu.be/RKT-sKtR970), not as a real product. If you would like it to become a usable product please reach out to me or join my Discord (link can be found in the description of the aforementioned YouTube video). I use this codebase for my own purposes and so it might change frequently and without warning.
+1. Clone with submodules:
+   ```
+   git clone --recurse-submodules https://github.com/Xanetis/Engine-Simulator-Xanetis-edition.git
+   ```
+2. Dependencies via [vcpkg](https://github.com/microsoft/vcpkg):
+   ```
+   vcpkg install sdl2 sdl2-image --triplet x64-windows
+   vcpkg install boost-filesystem --triplet x64-windows-static-md
+   ```
+   and Flex/Bison for Windows: [win_flex_bison](https://github.com/lexxmark/winflexbison/releases) (unzip anywhere).
+3. Configure and build (PowerShell; keep the quotes around `-D` arguments):
+   ```
+   cmake -S . -B build -A x64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" "-DDISCORD_ENABLED=OFF" `
+     "-DCMAKE_PREFIX_PATH=C:/vcpkg/installed/x64-windows;C:/vcpkg/installed/x64-windows-static-md" `
+     "-DFLEX_EXECUTABLE=C:/win_flex_bison/win_flex.exe" "-DBISON_EXECUTABLE=C:/win_flex_bison/win_bison.exe"
+   cmake --build build --config Release --target engine-sim-app eshead --parallel
+   ```
+4. Assemble a run folder (exe, DLLs, script library, assets, fonts, shaders):
+   ```
+   .\scripts\make-run-folder.ps1 -BuildDir build\Release -VcpkgBin C:\vcpkg\installed\x64-windows\bin -D3DXDir <folder with D3DX10d_43.dll>
+   ```
+   `D3DX10d_43.dll` is not in the repository: take it from the `bin` folder of an
+   [official Engine Simulator release](https://github.com/ange-yaghi/engine-sim/releases) (v0.1.11a works).
+5. Start `run\bin\engine-sim-app.exe`.
 
-## How do I build it? (Ignore this section if you're not a developer!)
-**Note: this project currently only builds on Windows!**
+## Using it
 
-### Step 1 - Clone the repository
-```git clone --recurse-submodules https://github.com/ange-yaghi/engine-sim```
+Pick the engine in `run\assets\main.mr` (one active `import` line). Controls are the original ones
+(A ignition, S starter, Q/W/E/R throttle, arrows gears, Shift clutch, D dyno, H hold, Z + wheel volume,
+Enter reload) plus **F5 = start/stop WAV recording**.
 
-### Step 2 - Install CMake
-Install the latest version of CMake [here](https://cmake.org/) if it's not already installed.
-
-### Step 3 - Install Dependencies
-You will need to install the following dependencies and CMake will need to be able to locate them (ie. they need to be listed on your PATH):
-
-    1. SDL2
-    2. SDL2_image
-    3. Boost (make sure to build the optional dependencies)
-    4. Flex and Bison
-
-### Step 4 - Build and Run
-From the root directory of the project, run the following commands:
-
+Turbo in an engine script:
 ```
-mkdir build
-cd build
-cmake ..
-cmake --build .
+function boost_curve(500 * units.rpm)
+boost_curve
+    .add_sample(0 * units.rpm, 0.0)
+    .add_sample(2500 * units.rpm, 0.35 * units.bar)
+    .add_sample(3500 * units.rpm, 0.70 * units.bar)
+    .add_sample(8000 * units.rpm, 0.60 * units.bar)   // keep sample spacing <= 500 rpm (the filter radius)
+
+turbocharger turbo(
+    boost_curve: boost_curve,
+    spool_up_time: 0.5 * units.sec,
+    intercooler_efficiency: 0.6,
+    backpressure_ratio: 1.2,
+    twin: true                    // bov_vent_time: 0 * units.sec gives the "tiu-tiu" flutter
+)
+
+intake intake(..., forced_induction: turbo)
 ```
+Exhaust from pipe geometry (use in place of `exhaust_system`):
+```
+exhaust_pipe exhaust0(
+    length: 3.0 * units.m, diameter: 2.5 * units.inch,
+    muffler: 0.0, cat: 0.0, resonator: 0.0, reverb: 0.0,   // 0..1
+    rasp: 0.6, afterfire: 0.5,                             // 0..1
+    audio_volume: 0.4,
+    forced_induction: turbo                                // turbo engines: turbine backpressure
+)
+```
+Presets: `short_pipe_exhaust`, `straight_pipe_exhaust`, `street_exhaust`. `rasp` and `afterfire` also work on
+a plain `exhaust_system(...)`. All parameters are documented in `es/objects/objects.mr`.
 
-If these steps are successful, a Visual Studio solution will be generated in ```build```. You can open this project with Visual Studio and then run the ```engine-sim-app``` project. If you encounter an error telling you that you're missing DLLs, you will have to copy those DLLs to your EXE's directory.
+### Headless rendering
 
-## Patreon Supporters
+From `run\bin`:
+```
+.\eshead.exe ..\assets\main.mr ..\..\headless\scenarios\pull_rb26.txt pull.wav
+```
+Commands: `ign`, `starter`, `throttle`, `throttlerc`, `gear`, `clutch`, `clutchrc`, `run <s>`,
+`sweep <from> <to> <step> <settle>` (full-throttle dyno), `log`. Environment: `ESENGVOL=0` renders only the
+turbo layer, `ESTURBOVOL=0` only the engine (stems for mixing), `ESTRACE=1` prints a per-frame trace.
 
-This project was made possible by the generous donations of the following individuals!
+## Limitations
 
-### Grease Monkeys
+- Windows only, like the original.
+- The forced induction model is driven by curves, not compressor maps. Exhaust acoustics are a 1D linear
+  model plus rasp and afterfire as effects, not full gas dynamics.
+- The simulator tends to overestimate naturally aspirated torque; some engines are calibrated to real figures
+  (explained in their headers).
+- Engine scripts using the new nodes do not load in the original Engine Simulator.
 
-|<!-- -->|<!-- -->|<!-- -->|<!-- -->|<!-- -->|
-|-|-|-|-|-|
-|Devin@Hondatuningsuite|nut|Devin C Martinez|WelcomeCat|Saints Sasha|
-|Ida 8858|Emily|Steelorse |Kruddy|Sgt. Fluff|
-|darcuter|FatFluffyFox|Benton1234|Jim C K Flaten|The Zuck|
-|Blade Skydancer|Ye' old apple|Hayden Henderson|AlphaX|Lucas Martins Bündchen|
-|Jay Dog|damo|IBS-IS-CRAP|Snowy|Noah Greenberg|
-|Eisberg|Brendan M.|Alex Layton|Lukas Bartee|Thibaut Dubuisson|
-|The Cheeze Ity|JoeJimTom|MichaelB450|Björn|Bartdavy|
-|sasha bandelier|Caleb Black|COOKIES|Andrew Cooper|asimo3089|
-|Vim Wizard|Kevin Arsenault|Carl Linden|Kele Tappi|Kroklethon|
-|labourateur|viperfan7|SlimmyJimmy|Jason Becker|Sascha Kamp|
-|ves|Supernalboot |BeamNG|Paul Harrison|Tyler Russell (Nytelife26)|
-|nicholas jacobs|DrDotMadness|AVeryPlainTyler|Zach Perez|Paul Schaefer|
-|Clay Bauer|CR33DYM0N14|julien nadeau|Patt313|Philip Edwards|
-|RegularRuby670|Mateusz Ładosz|FémLol Stúdió|Crazy Yany|Elden|
-|Tristan Walker|Matthew McDonald|Jan-Sander Huiting|Mitchell Almstedt|Dylan Lebiedz|
-|Name Here|LoganBoi FNAF|Epic Randomness|MrPiThon|mike |
-|dung|Alvaro ArroyoZamora|Skinna Godwin|BeppoBarone|レナVA|
-|Sabata |Brady Fulham|Powerpuncher |NK10K|Gavin Osowski|
-|Orbitstrider|Steven Doyle|Jaksu2696|Toni |Devin Abolins|
-### Tuners
+## Credits and license
 
-|<!-- -->|<!-- -->|<!-- -->|<!-- -->|<!-- -->|
-|-|-|-|-|-|
-|Boosted Media|Matthew McLennan|Venican|Lyan le Golmuth|Alberto R.|
-|BetaToaster|Akira Takemoto|J Anderson|Apolly007|LexLuther|
-|xilophor|Robert K|viktor lind|Adrian Kucinski|sarowie .|
-|Chris Fischer|Marlod|Chase Hansen|Aidan Szalanski|Andrew Taylor|
-|Jason Hwang|Juuso Natunen|Ian Moss|PickleRick |Beljim46|
-|RSOFT92|UCD|Sped|OldManJenkins|James Hart|
-|Kalle Nilsson|XxBrasta455xX |Colin Sandage|Dakota Mackinnon|Carter Kopp|
-|Jakub Kozak|CJ Plessas|Loizeau|Charles Mills|YellowLight|
-|Didrik Esbjug|Alessandro Dal Pino|Carter Williams|Robert D|Cadence Plume|
-|BLANK|Provenance EMU|Dylan Engler|Nathan Rojas|Cornelius|
-|Acid|larsloveslegos|Maxime Desages|GM|BreadForMen|
-|Devin Freeman|Lieven RYCKEBOER|Amelia Taylor|Jelle Plukker|sodmo |
-|Jimmy Briscoe|Cirithor|Martin .K|DMartland|Lucas Diem|
-|Richard Budíček|Jack Sheppeard|Meemen|Anderson Huynh|NPException|
-|Mattia Villa|C|AIDAN POWELL|Brenn_the_Otter|Lane Mosier|
-|Ceze |oranjest1|Jw|ISON |Mathew Graham|
-|MACHINA|John Crowell|Asher Blythe|Cronos Skies|Matt Amott|
-|CpTKugelHagel|Simon Krayer|Caleb Bek|Monster Man25|GeneralMoineau|
-|EsuKurimu|Caleb Sartin|Jared L.|Hunter Wood|Ben Poole|
-|Steven Victoria|Jordan Zondlak|Agelessgod|Christopher Fahs|Jonathan Vincent|
-|Dalton Guillot|Simon Stojanovic|Andrew Urbanczyk|deniaL|Tyler Hughes|
-|vPam |Justin Kruithof|Curtis C Coomber|Sawyer Clark|Mike Hart|
-|Ciro Rancourt|Miles Guo|Rewind |E=mc^2|Keaton Call|
-|J.Es|Jeremy B|Chance Hall|Jack Tompkins|Race Sim Studio|
-|Quentin ZAOUI|Floyd Henderson|James Haylow|Milkshiekh |Wyatt Todd|
-|User 2820|Leon Schutte|CYBERBUG_JR|sebiii|Keegan|
-|Victor Cosiuga|Rolly !|Elias Pettersson|Tyson Makovec|Bill McDermott|
-|Phontonic|Simon Armstrong|avec |KidozyGAME (Dead)|Stephan Cote|
-|Justin Biggerstaff|Jabba Jubba|notD34THNIGHT|Inventor|Wesley Bear|
-|Supersonic2510|Pixel|Simon Bernhardt|Bas Vangermeersch|ToyotaCipra|
-|kyle crawford|ApatheticWood|Ben Vaughn|Erich Westhoven|Zack Myers|
-|Tbjoern|Vetle Høgås|Derek Thom|Aaron Beck||
-### Junior Mechanics
+- Engine Simulator and its libraries (delta-studio, piranha, simple-2d-constraint-solver, csv-io):
+  © AngeTheGreat (Ange Yaghi), MIT license.
+- Xanetis edition changes and engines: © 2026 Xanetis, MIT license, developed with Claude (Anthropic).
+- Third-party components and their licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-|<!-- -->|<!-- -->|<!-- -->|<!-- -->|<!-- -->|
-|-|-|-|-|-|
-|Karol Szép|Leon Jordan|Nathan Higginson|Patrick F|Samuel Picard|
-|Alexander Fritsch|Lucas Scarpi|Jack Humbert|G2Eneko|SweCreations|
-|Marius Becker|Cedric Wille|infernap12 |Julian Dinges|Wamuthas|
-|Alex Mason|Hawar Karem|Melonenstrauch|Jacek Dębski|Alex Eastman|
-|Darren Taing|Po Wang|Giorgio Iannucci|Levis|Eden|
-|Alin Chiparatu|Arjun Mandakath|A.M. |Dylan Ryan|Noah Entrekin|
-|GT130|Josh D|generic|Henrik Cohrs|Nic Yetter|
-|Dan Fredriksen|153AN1MJ|Rasmus|EpicEcho|Kaur Hendrikson|
-|Maddox Partridge|L33TIFY_|Zack Fletcher|teiiio|Mike Zaite|
-|Evan Sonin|Christopher Zimmerman|PrefacedVase |funtomr|Triton Alabaster|
-|appelpie|Julien Ferluc|AnomalousFerret_|Miles Orozco|Spencer Teeter|
-|ThatCanadian|Harry Prabowo|Dylan Rogerson|Jaedyn Allen|Zephyr Sefira|
-|Alexander Stone|Mason Little|Wojciech Czop|ryzen5 |Kosta Diamantis|
-|Karol Stodolak|Tim van der Linde|Loïc Ruttner|jonthefuzz|AsgarK|
-|James Morgan|Elijah |1ntl|Tobias Johansson|Mome |
-|P|SOPA_|Shingekuro|Sean King|Russell Marsh|
-|Alyx Ranas|Naters305 |ChrisakaMrXD |Nic |sean|
-|Zach Hagedorn|Jhon lenon|Everett Butts|Kyan|ranger Nation|
-|Hiago Oliveira|Texi|MrRhody|Inglorious Bastard|Marty Mitchell|
-|Justin Chao|ManuelS|Cornelius Rössing|Pedro Freire|Anthony Stuart|
-|Hubba Nubba|Skychii|Joe Underwood|Xander_|Notbigdank|
-|Sander D.|Lars Joosten|Danksa|Metrostation |Myles Wommack|
-|Derrick Sampson|Corey Hannen|Matteo La Corte|Octothorp Obelus|David Baril|
-|Soyuz Kafire|Ivan Coha|BigElbowski|Apolepth|Julian Krad|
-|David Soulieres|Eric Huang|Léo Vias|Riccardo Mariani|Vic Viper|
-|Shinkaaaa|Mumaransa |Michael Banovsky|Hendrik Voss|Inverted Blackhat|
-|skipyC |Tobias Moor|jaky3 .|Clément LEGRAND|Ian C. Simpson|
-|Challier|Jan Przemysław Drabik|Dsand23|Smooth DLX|The German Dude|
-|CrazyEagle |Jordon Goodman|HenryWithaG .|Oscar Krula|Brayden Moore|
-|Steven|Nall Wolfert|papajonk|Andrew|Ben Kingston|
-|Julian Vogl|Maxime Lubrano|MrMekouil|Doudimme|Jacob Hultberg|
-|Nolan Orloff|Mike|tobi9899 |Danila Frolkin|Xecotcovach|
-|Aj|Carcar404|John Martin|Dominik Greinert|Lukas Stadler|
-|Oliver Yang|sonax51|Marcel Kliment|Chris|David Rush|
-|LethalVenom13|Dave Osterhoff|Anto1709|Ben|Morgan Munroe|
-|Ivor Forrest|Sam Hopkins|Atte |Dax |William Bergström|
-|homelessmeme|Thanleft|Zaxerg |Robeloox|Maximilian-Lukas Marz|
-|Morgn|Seth Monteleone|playfulmean videos|Lanimations LA|Bram G|
-|Benoit Fournier|Bernar Lepiller|Nicolas Baur|the |Snekers|
-|Darkmount|Tobiasz Michalik|Aidas Ri|Daniel Postler|Skim_Beeblez|
-|Impetus|Thunderbird324|Fred Joss|Krzysztof Radowski|Azerrty|
-|Harrison Speck|Matt Baker|BigLynch|Markus Pelto|IMBIBE|
-|James L Plummer|Rose Giles|Jonas Brekka|HASTRX|Lepoucehumain|
-|Naomi Humin|qkrrudgks|Johann Gross|Janis Knappich|WhatTheDuck|
-|테루|Glimple Bort|Jacob Tudisco|Tanner|Julian kaspi|
-|nathan gould|Randal Rainis Kruus|Beppierre|Craig Martin|Thomas Bukovsky|
-|Colaxe|Robert Oram|Matsuy15 L|Kacpe|Alex Sedlic|
-|Mark Benson|Mhenn!|Anders Nelson|Dingus|Rustle|
-|Marco Schulz|stratum |brochier gabriel|Thomas|brody of hillcountry|
-|Thomas Afford|Brody Blaskie|Martien Gaming|Adrien MC|William A Grubbs|
-|Trevo Ph.D.|Donovan Gibson|Polish R3t4rd|Keith Price|LAWL CAKE|
-|Rhien Schultz|FireThrow13|Seraphim|Titus Standing|Matt Miklos|
-|B Dub|Jonathan Ekman|Al Pomeroy|Vestii|Wil|
-|adrian|Airatise|TJ Sinkoski|Shotts SilverStone|Reagan Carbaugh|
-|WarAestheticsRebooted|Aidan Case|Casey Bryant Goodwin|Konrad|Adam Larcher|
-|Kazar Xin Xiao|Riccardo Marcaccio|William S.|Francis Filion|Loïc |
-|Kenny Deane|Blackspots|mike |MXT|Joshua Gibson|
-|milky boi|Hagen|gunmaster929 |jgvan |Benny 282|
-|Sean Wehner|Christian Poole|Ethan|Tsukiyama Shuu|Ooof_uhhh_haah|
-|sano ken ch|Diego Martinez|Chuck|GalaxyFrogs|TheGeForce |
-|Chriphost|Carthage|Greg L|Chipskate|Muhammed Mehmood|
-|Hamilton Sjoberg|Amina Moh|vSiiFT|Jeremy Wren|Esteban Acosta|
-|John A Ullenberg|Michael Morozov|Andrew Webberley|Nathaniel Lim|Aaron Ksicinski|
-|Apocalypt|Josh batuzich|Ed|Hunter |Gene Brockoff|
-|Redheadspellslinger.|Pablo Magariños|Nilz|Jose Manuel Silva Calvo|AJ|
-|Ethan Wille |Aurora|Derek Shunia|Jan|Nope Mircea|
-|Giancarlo Cestari|Tanner Edge|brad.|Connor Merrick|Martin Scholer|
-|Deppy|Dan Smith|Tyson |Jac Comeau|Itemfinder |
-|Tischer Games|Pedro Henrique|BeenWashedUp|martin wolff|Kurt Houben|
-|Thomas Onslow|Brendan Puglisi|Kai Anquetil|Rudolph Ignatenko|CloudHackIX|
-|Zach Carreau|Jonathan Vanderlyn|Krobivnov|ienergy|Leifster|
-|Mikael Kaaronen|Glen|H.Helsing|ange|The Nobles|
-|Johnathan Johnson|Juha Merentie|Jim Fares|Tom Marshall|Superferrariman|
-|Zakary Zisa|JustTy|晟道 杜|Dnialibr Williams|Takumi Fujiwara|
-|Koen van Hal|Jonathan Hill|Marco Siciliano|Kevindosenfutter|Angry Prawn|
-|Natharic 67|Rafael Monteiro|Jacob Ashline|ChironTheFloof|Caleb Dauphinee|
-|Tony |Zac L|AlainMoto FPV|eirik johan johnsen|Elderet|
-|Miles Longmore|lemon head|Viccy|Casey|Kajetan Cupa|
-|Conejero00|Bill Gricko|A cow wearing a turban|Danni Nowicki|Udo Schmidt|
-|Tyler Swords|Constellation Gaming|Manimo|valentine|Jules Schattenberg|
-|Brandon Crotts|Philipp Popetschnigg|Tiziano Della Fazia|goodgamer1109|Joshua Thomas|
-|Jeff Testa|Avery Snyder|Josh Kern|Triptagram|Bayon Antoine|
-|Iván Juárez Núñez|Amery Martinat|ElArGee|Cory Green|lucas Di lorenzo|
-|Caleb Sandersier|||||
+If you are an AI agent working on this code, start with [README_AI.md](README_AI.md).
