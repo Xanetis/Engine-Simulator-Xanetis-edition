@@ -1,6 +1,6 @@
 [submodule "dependencies/submodules/delta-studio"]
 	path = dependencies/submodules/delta-studio
-	url = https://github.com/Xanetis/engine-sim-xan-delta-studio.git
+	url = https://github.com/Xanetis/delta-studio.git
 	branch = xan/dev
 [submodule "dependencies/submodules/simple-2d-constraint-solver"]
 	path = dependencies/submodules/simple-2d-constraint-solver
@@ -13,5 +13,5 @@
 	url = https://github.com/ange-yaghi/csv-io
 [submodule "dependencies/submodules/piranha"]
 	path = dependencies/submodules/piranha
-	url = https://github.com/Xanetis/engine-sim-xan-piranha.git
+	url = https://github.com/Xanetis/piranha.git
 	branch = xan/dev
