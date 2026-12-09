@@ -723,7 +723,7 @@ public node pipe_impulse_response => __engine_sim__pipe_impulse_response {
     input cat [float]: 0.0;
     input resonator [float]: 0.0;
     input reverb [float]: 0.0;
-    input metal [float]: -1.0;      // steel shell ringing 0..1, negative = automatic (1 - muffler)
+    input metal [float]: -1.0;      // steel shell ringing 0..1 (0.5 is plenty), negative = automatic (0.5 for an open pipe)
     input speed_of_sound [float]: 480.0;
     input volume [float]: 1.0;
     alias output __out [impulse_response_channel];

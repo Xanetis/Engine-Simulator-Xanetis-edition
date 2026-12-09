@@ -139,11 +139,11 @@ std::vector<int16_t> ExhaustIrGenerator::generate(const Parameters &p, double *v
     // lower for wider pipes) that last tens of milliseconds: that sustained
     // shimmer is what makes an exhaust sound like metal rather than plastic
     // (plastic damps its wall vibration within a couple of milliseconds).
-    // Amount: "metal" 0..1 (negative = automatic, 1 - muffler); the muffler
+    // Amount: "metal" 0..1 (negative = automatic, 0.5 x (1 - muffler)); the muffler
     // packing damps it further.
     {
         const double metal = (p.metal < 0)
-            ? (1.0 - muffler)
+            ? 0.5 * (1.0 - muffler)
             : clampd(p.metal, 0.0, 1.0) * (1.0 - 0.7 * muffler);
         if (metal > 0.001) {
             double peak = 0;
