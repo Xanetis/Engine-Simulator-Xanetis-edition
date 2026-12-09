@@ -44,7 +44,8 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   (paths `../es`, `../assets`, `../basic` are relative to the working directory).
 - After editing `es/` or `assets/`, the run folder needs updating (rerun the script with `-KeepAssets` to keep a
   modified `main.mr`).
-- Prefer the harness over driving the GUI: `eshead <top.mr> <scenario> [out.wav]`. `sweep a b step settle` is a
+- Prefer the harness over driving the GUI: `eshead <top.mr> <scenario> [out.wav]`. Write gear pulls with
+  `upto <rpm>` / `downto <rpm>` (shift at an rpm) instead of fixed `run` times, so they fit any engine. `sweep a b step settle` is a
   full-throttle dyno (use settle >= 2 s for turbo engines; sweep in 100–500 rpm steps, 1000 rpm steps hide detail).
   Env: `ESTRACE=1` (per-frame trace incl. boost/spool/charge temp/BOV), `ESAFTER=1` (exhaust heat, overrun, pop
   count), `ESENGVOL=0` / `ESTURBOVOL=0` (stems), `ESDUMPIR=<prefix>` (write generated IRs).

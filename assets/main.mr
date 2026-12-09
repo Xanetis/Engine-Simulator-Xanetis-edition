@@ -6,6 +6,7 @@ import "themes/default.mr"
 
 // Xanetis edition engines
 import "engines/nissan/rb26dett_r32_turbo.mr"          // Nissan RB26DETT, stock twin turbo, afterfire
+// import "engines/nissan/rb26dett_r32_groupA.mr"      // Nissan RB26DETT Group A (JTC), ~550 PS
 // import "engines/nissan/rb26dett_r32.mr"             // Nissan RB26, naturally aspirated
 // import "engines/mitsubishi/lancer_evo65_groupA.mr"  // Mitsubishi 4G63T, Evo 6.5 Group A
 // import "engines/chrysler/hemi_426_charger69.mr"     // Chrysler 426 Street Hemi

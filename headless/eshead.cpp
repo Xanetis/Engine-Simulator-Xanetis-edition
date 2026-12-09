@@ -13,6 +13,8 @@
 //     throttle x          target throttle 0..1
 //     throttlerc s        throttle smoothing time constant (0 = app behaviour)
 //     run s               simulate s seconds
+//     upto rpm [max_s]    simulate until rpm >= value (default limit 10 s)
+//     downto rpm [max_s]  simulate until rpm <= value
 //     gear n              -1 = neutral, 0 = first gear, ...
 //     clutch x            clutch pressure target 0..1
 //     clutchrc s          clutch smoothing time constant
@@ -274,6 +276,21 @@ int main(int argc, char **argv) {
         else if (cmd == "throttle") { ss >> c.target; }
         else if (cmd == "log") { int v; ss >> v; c.log = (v != 0); }
         else if (cmd == "run") { double s; ss >> s; std::printf("[run %.2fs target=%.3f]\n", s, c.target); run(c, s); }
+        else if (cmd == "upto" || cmd == "downto") {
+            // Run until the engine reaches an rpm (or a time limit): scenarios that
+            // shift at an rpm work for any engine and gearing.
+            double target = 0, limit = 10;
+            ss >> target >> limit;
+            const double start = c.t;
+            const bool up = (cmd == "upto");
+            while (c.t - start < limit) {
+                const double rpm = engine->getRpm();
+                if (up ? (rpm >= target) : (rpm <= target)) break;
+                run(c, 1.0 / 60.0);
+            }
+            std::printf("[%s %.0f rpm: reached %.0f rpm after %.2fs]\n",
+                cmd.c_str(), target, engine->getRpm(), c.t - start);
+        }
         else if (cmd == "gear") { int g; ss >> g; sim.getTransmission()->changeGear(g); }
         else if (cmd == "clutch") { ss >> c.clutchTarget; }
         else if (cmd == "clutchrc") { ss >> c.clutchRC; }

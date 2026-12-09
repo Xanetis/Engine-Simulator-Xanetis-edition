@@ -35,7 +35,7 @@ All credit for the simulator itself goes to AngeTheGreat. The original README is
   and renders WAV, also as separate engine / turbo stems.
 - Keyboard input from macro tools (AutoHotkey, Stream Deck) works.
 
-**Engines included** (`assets/engines`): Nissan RB26DETT (stock twin turbo) and RB26 NA, Mitsubishi 4G63T
+**Engines included** (`assets/engines`): Nissan RB26DETT (stock twin turbo, Group A ~550 PS) and RB26 NA, Mitsubishi 4G63T
 Evo 6.5 Group A, Chrysler 426 Street Hemi (also with pipe exhaust), and "Zero", a fictional 13 000 rpm V8.
 Plus all original examples.
 
@@ -113,6 +113,8 @@ From `run\bin`:
 .\eshead.exe ..\assets\main.mr ..\..\headless\scenarios\pull_rb26.txt pull.wav
 ```
 Commands: `ign`, `starter`, `throttle`, `throttlerc`, `gear`, `clutch`, `clutchrc`, `run <s>`,
+`upto <rpm> [max s]` / `downto <rpm> [max s]` (run until the engine reaches an rpm, e.g. shift points; see
+`headless/scenarios/pull_shift_rpm.txt`),
 `sweep <from> <to> <step> <settle>` (full-throttle dyno), `log`. Environment: `ESENGVOL=0` renders only the
 turbo layer, `ESTURBOVOL=0` only the engine (stems for mixing), `ESTRACE=1` prints a per-frame trace.
 
