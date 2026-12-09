@@ -229,7 +229,7 @@ void PistonEngineSimulator::placeAndInitialize() {
     m_engine->getIgnitionModule()->reset();
 
     m_exhaustFlowStagingBuffer = new double[
-        m_engine->getExhaustSystemCount() + Synthesizer::EngineControlCount + TurboSound::ControlCount];
+        m_engine->getExhaustSystemCount() + 1 + TurboSound::ControlCount];
 
     // Overrun pops/crackles (Xan & Claude), only if some exhaust asks for them.
     m_afterfire.initialize(m_engine->getCylinderCount());
@@ -434,28 +434,16 @@ void PistonEngineSimulator::writeToSynthesizer() {
 
     // Control channels (Xan & Claude): engine load for the exhaust rasp, then
     // the turbo/supercharger sound layer.
-    {
-        const double load = m_engine->getManifoldPressure() / units::pressure(1.0, units::atm);
-        const double rpm = m_engine->getRpm();
-        const double rpmFactor = std::min(1.0, std::max(0.0, (rpm - 1200.0) / 2800.0));
-        // [0] rasp drive: needs both cylinder pressure (load) and pulse rate.
-        m_exhaustFlowStagingBuffer[exhaustSystemCount] = load * rpmFactor;
-        // [1] blowdown sharpness: gentle at idle/cranking, steep at load and
-        // rpm, and always sharp while an afterfire pop is going off.
-        const double loadFactor = std::min(1.0, std::max(0.0, (load - 0.3) / 0.6));
-        const double sharpRpm = std::min(1.0, std::max(0.0, (rpm - 800.0) / 3200.0));
-        double sharpness = loadFactor * sharpRpm;
-        if (m_afterfireEnabled && m_afterfire.isPopping()) sharpness = 1.0;
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 1] = sharpness;
-    }
+    m_exhaustFlowStagingBuffer[exhaustSystemCount] =
+        m_engine->getManifoldPressure() / units::pressure(1.0, units::atm);
 
     if (m_engine->getForcedInductionCount() > 0) {
         const TurboSound::Controls c = m_engine->getForcedInduction(0)->getSoundControls(
             m_engine->getSpeed(), m_engine->getRedline());
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 2] = c.spool;
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 3] = c.load;
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 4] = c.vent;
-        m_exhaustFlowStagingBuffer[exhaustSystemCount + 5] = c.surge;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 1] = c.spool;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 2] = c.load;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 3] = c.vent;
+        m_exhaustFlowStagingBuffer[exhaustSystemCount + 4] = c.surge;
     }
 
     synthesizer().writeInput(m_exhaustFlowStagingBuffer);

@@ -16,11 +16,6 @@ void Afterfire::initialize(int cylinders, uint32_t seed) {
     m_peakHeatAtLift = 0;
 }
 
-bool Afterfire::isPopping() const {
-    for (const Pop &p : m_pops) if (p.duration > 0) return true;
-    return false;
-}
-
 double Afterfire::uniform() {
     m_rng ^= m_rng << 13;
     m_rng ^= m_rng >> 17;

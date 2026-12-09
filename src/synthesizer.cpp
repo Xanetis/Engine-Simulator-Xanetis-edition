@@ -16,7 +16,6 @@ Synthesizer::Synthesizer() {
     m_auxChannelCount = 0;
     m_turboEnabled = false;
     m_rasp = nullptr;
-    m_blowdownShaping = nullptr;
     m_inputBufferSize = 0;
     m_inputWriteOffset = 0.0;
     m_inputSamplesRead = 0;
@@ -45,8 +44,7 @@ void Synthesizer::initialize(const Parameters &p) {
     m_inputChannelCount = p.inputChannelCount + p.auxChannelCount;
     m_turboEnabled = false;
     m_rasp = new float[m_audioChannelCount];
-    m_blowdownShaping = new bool[m_audioChannelCount];
-    for (int i = 0; i < m_audioChannelCount; ++i) { m_rasp[i] = 0.0f; m_blowdownShaping[i] = false; }
+    for (int i = 0; i < m_audioChannelCount; ++i) m_rasp[i] = 0.0f;
     m_inputBufferSize = p.inputBufferSize;
     m_inputWriteOffset = p.inputBufferSize;
     m_audioBufferSize = p.audioBufferSize;
@@ -143,12 +141,10 @@ void Synthesizer::destroy() {
     delete[] m_inputChannels;
     delete[] m_filters;
     delete[] m_rasp;
-    delete[] m_blowdownShaping;
 
     m_inputChannels = nullptr;
     m_filters = nullptr;
     m_rasp = nullptr;
-    m_blowdownShaping = nullptr;
 
     m_inputChannelCount = 0;
 }
@@ -272,11 +268,7 @@ void Synthesizer::renderAudio() {
 
 void Synthesizer::setTurboSound(const TurboSound::Parameters &params) {
     m_turboSound.initialize(params, m_audioSampleRate);
-    m_turboEnabled = m_auxChannelCount >= EngineControlCount + TurboSound::ControlCount;
-}
-
-void Synthesizer::setBlowdownShaping(int channel, bool enabled) {
-    if (channel >= 0 && channel < m_audioChannelCount) m_blowdownShaping[channel] = enabled;
+    m_turboEnabled = m_auxChannelCount >= 1 + TurboSound::ControlCount;
 }
 
 void Synthesizer::setRasp(int channel, float amount) {
@@ -313,15 +305,9 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     const float dF_F_mix = m_audioParameters.dF_F_mix;
     const float convAmount = m_audioParameters.convolution;
 
-    const float raspDrive = (m_auxChannelCount >= 1)
+    const float engineLoad = (m_auxChannelCount >= 1)
         ? m_inputChannels[m_audioChannelCount].transferBuffer[inputSample]
         : 1.0f;
-    const float sharpness = (m_auxChannelCount >= 2)
-        ? std::max(0.0f, std::min(1.0f, m_inputChannels[m_audioChannelCount + 1].transferBuffer[inputSample]))
-        : 1.0f;
-    // 700 Hz (gentle) .. ~8.4 kHz (sharp)
-    const float blowdownCutoff = 700.0f * std::pow(12.0f, sharpness);
-    const float blowdownAlpha = 1.0f - std::exp(-2.0f * 3.14159265f * blowdownCutoff / m_audioSampleRate);
 
     float signal = 0;
     for (int i = 0; i < m_audioChannelCount; ++i) {
@@ -348,17 +334,8 @@ int16_t Synthesizer::renderAudio(int inputSample) {
             v_in = 0;
         }
 
-        // Blowdown: at low load / low rpm the pressure pulse leaving the valve is
-        // gentle (a thump), at full load it is steep (choked flow, sharp front).
-        // Without this every firing at idle sounds like hard tubes clacking.
-        if (m_blowdownShaping[i]) {
-            ProcessingFilters &pf = m_filters[i];
-            pf.blowdown += (v_in - pf.blowdown) * blowdownAlpha;
-            v_in = pf.blowdown;
-        }
-
         if (m_rasp[i] > 0.0f) {
-            v_in = m_filters[i].rasp.f(v_in, m_rasp[i], raspDrive);
+            v_in = m_filters[i].rasp.f(v_in, m_rasp[i], engineLoad);
         }
 
         const float v =
@@ -374,8 +351,8 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     float v_leveled =
         m_levelingFilter.f(signal) * m_audioParameters.volume * m_audioParameters.engineVolume;
 
-    if (m_turboEnabled && m_auxChannelCount >= EngineControlCount + TurboSound::ControlCount) {
-        const int c0 = m_audioChannelCount + EngineControlCount;
+    if (m_turboEnabled && m_auxChannelCount >= 1 + TurboSound::ControlCount) {
+        const int c0 = m_audioChannelCount + 1;
         TurboSound::Controls controls;
         controls.spool = m_inputChannels[c0 + 0].transferBuffer[inputSample];
         controls.load = m_inputChannels[c0 + 1].transferBuffer[inputSample];
