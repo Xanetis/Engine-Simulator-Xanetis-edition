@@ -22,9 +22,11 @@ All credit for the simulator itself goes to AngeTheGreat. The original README is
 - No blow-off valve? Compressor surge flutter ("tiu-tiu-tiu"). Supercharger whine.
 
 **Exhaust**
-- `exhaust_pipe(...)`: the exhaust sound (impulse response) is computed from pipe length, diameter,
-  muffler, catalytic converter, resonator and ambience instead of a recorded file, so a 0.6 m dump pipe and
-  a 4 m system with mufflers actually sound different. Pipe size also sets gas volume and flow restriction.
+- `exhaust_pipe(...)`: exhaust described by pipe length and diameter (plus muffler, cat, resonator);
+  pipe size sets gas volume and flow restriction. Sound: either one of ATG's recorded impulse responses
+  (`impulse_response: ir_lib.minimal_muffling_01`, what the presets and included engines use) or,
+  experimentally, an impulse response computed from the geometry (the default when none is given; it still
+  sounds hollow, "plastic", on single pulses at cranking and idle, see below).
 - `rasp`: non-linear steepening of loud pulses, the tearing edge of an open pipe at full load.
 - `afterfire`: pops and crackles on overrun, strongest right after lifting off from a hard pull.
 - Soft limiter instead of hard clipping.
@@ -96,6 +98,7 @@ intake intake(..., forced_induction: turbo)
 Exhaust from pipe geometry (use in place of `exhaust_system`):
 ```
 exhaust_pipe exhaust0(
+    impulse_response: ir_lib.minimal_muffling_01, dry_mix: 0.0,   // recorded sound; omit for the computed one
     length: 3.0 * units.m, diameter: 2.5 * units.inch,
     muffler: 0.0, cat: 0.0, resonator: 0.0, reverb: 0.0,   // 0..1
     rasp: 0.6, afterfire: 0.5,                             // 0..1
@@ -103,8 +106,13 @@ exhaust_pipe exhaust0(
     forced_induction: turbo                                // turbo engines: turbine backpressure
 )
 ```
-Presets: `short_pipe_exhaust`, `straight_pipe_exhaust`, `street_exhaust`. `rasp` and `afterfire` also work on
-a plain `exhaust_system(...)`. All parameters are documented in `es/objects/objects.mr`.
+Presets (recorded ATG sound): `short_pipe_exhaust` (minimal_muffling_01), `straight_pipe_exhaust`
+(minimal_muffling_02), `street_exhaust` (mild_exhaust_reverb). `rasp` and `afterfire` also work on a plain
+`exhaust_system(...)`. All parameters are documented in `es/objects/objects.mr`.
+
+Known limitation: the computed pipe impulse response rings for only ~6 ms with a ~1.4 ms attack, against
+~10 ms attack and ~35-60 ms ring for the recorded open exhausts, so single pulses sound like a rod hitting
+concrete. A gas-dynamics model of the pipe is planned.
 
 ### Headless rendering
 

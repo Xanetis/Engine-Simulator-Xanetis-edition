@@ -35,6 +35,11 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
 - Afterfire uses a fixed-seed RNG: renders are repeatable. Keep it deterministic.
 - `Simulator::startFixedFrame(dt)` is what makes the harness deterministic; the app uses `startFrame`.
 - Script floats arrive as `double` through `addInput`; never bind them to `float` members (stage in a double).
+- Exhaust sound: presets and included engines use ATG's recorded IRs via `exhaust_pipe(impulse_response: ...)`.
+  The geometry-computed IR (`pipe_impulse_response`, default of `exhaust_pipe` when no IR is given) is experimental:
+  its pulse attack (~1.4 ms) and ring (~6 ms) are far shorter than recorded open exhausts (~10 ms / 35-60 ms),
+  which is what makes it sound "plastic". `dry_mix` (per exhaust, raw signal next to the IR) defaults to 0.03 for
+  computed IRs and 0 elsewhere. Planned replacement: 1D gas dynamics in the pipe, then an environment model.
 
 ## Build and test loop
 - Toolchain: Visual Studio 2022+ (MSVC), CMake (4.x needs `"-DCMAKE_POLICY_VERSION_MINIMUM=3.5"`),

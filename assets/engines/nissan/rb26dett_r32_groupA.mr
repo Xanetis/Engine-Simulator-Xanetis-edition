@@ -313,6 +313,7 @@ public node nissan_rb26dett_groupA {
     // rear turbo (cyl 4-6) each with its own pipe. No cat, light straight-
     // through silencer, rasp and pops [est].
     exhaust_pipe exhaust0(
+        impulse_response: ir_lib.minimal_muffling_01, dry_mix: 0.0, // recorded (ATG) sound
         length: 3.0 * units.m,               // [est]
         diameter: 2.75 * units.inch,         // [est]
         muffler: 0.2, cat: 0.0, resonator: 0.0, reverb: 0.1,
@@ -323,6 +324,7 @@ public node nissan_rb26dett_groupA {
         forced_induction: turbo
     )
     exhaust_pipe exhaust1(
+        impulse_response: ir_lib.minimal_muffling_01, dry_mix: 0.0, // recorded (ATG) sound
         length: 2.9 * units.m,               // [est]
         diameter: 2.75 * units.inch,
         muffler: 0.2, cat: 0.0, resonator: 0.0, reverb: 0.1,

@@ -749,6 +749,18 @@ public node exhaust_pipe {
     input rasp: 0.0;
     input afterfire: 0.0;
     input dry_mix: 0.03;   // a little raw signal keeps the pipe from sounding hollow
+    // Sound colouring: by default computed from the geometry above (experimental);
+    // pass a recorded one instead, e.g. impulse_response: ir_lib.minimal_muffling_01
+    // (then usually dry_mix: 0.0).
+    input impulse_response:
+        pipe_impulse_response(
+            length: length,
+            diameter: diameter,
+            muffler: muffler,
+            cat: cat,
+            resonator: resonator,
+            reverb: reverb,
+            metal: metal);
     input audio_volume: 1.0;
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
@@ -769,15 +781,7 @@ public node exhaust_pipe {
             primary_flow_rate: primary_flow_rate,
             audio_volume: audio_volume,
             velocity_decay: velocity_decay,
-            impulse_response:
-                pipe_impulse_response(
-                    length: length,
-                    diameter: diameter,
-                    muffler: muffler,
-                    cat: cat,
-                    resonator: resonator,
-                    reverb: reverb,
-                    metal: metal),
+            impulse_response: impulse_response,
             forced_induction: forced_induction,
             rasp: rasp,
             afterfire: afterfire,
@@ -785,13 +789,16 @@ public node exhaust_pipe {
         );
 }
 
-// Presets
+// Presets: flow and size from the geometry, sound from ATG's recorded
+// impulse responses (natural sounding; the generated IR is still experimental).
 public node short_pipe_exhaust {
     input length: 0.6 * units.m;
     input diameter: 2.5 * units.inch;
     input rasp: 0.8;
     input afterfire: 0.0;
     input audio_volume: 1.0;
+    input impulse_response:
+        impulse_response(filename: "../sound-library/new/minimal_muffling_01.wav", volume: 0.01); // recorded (ATG)
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
     input forced_induction: no_forced_induction();
@@ -800,6 +807,7 @@ public node short_pipe_exhaust {
             length: length, diameter: diameter, muffler: 0.0, cat: 0.0, rasp: rasp,
             afterfire: afterfire,
             audio_volume: audio_volume,
+            impulse_response: impulse_response, dry_mix: 0.0,
             primary_tube_length: primary_tube_length,
             primary_flow_rate: primary_flow_rate,
             forced_induction: forced_induction);
@@ -811,6 +819,8 @@ public node straight_pipe_exhaust {
     input rasp: 0.6;
     input afterfire: 0.0;
     input audio_volume: 1.0;
+    input impulse_response:
+        impulse_response(filename: "../sound-library/new/minimal_muffling_02.wav", volume: 0.01); // recorded (ATG)
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
     input forced_induction: no_forced_induction();
@@ -819,6 +829,7 @@ public node straight_pipe_exhaust {
             length: length, diameter: diameter, muffler: 0.0, cat: 0.0, rasp: rasp,
             afterfire: afterfire,
             audio_volume: audio_volume,
+            impulse_response: impulse_response, dry_mix: 0.0,
             primary_tube_length: primary_tube_length,
             primary_flow_rate: primary_flow_rate,
             forced_induction: forced_induction);
@@ -831,6 +842,8 @@ public node street_exhaust {
     input resonator: 0.5;
     input afterfire: 0.0;
     input audio_volume: 1.0;
+    input impulse_response:
+        impulse_response(filename: "../sound-library/new/mild_exhaust_reverb.wav", volume: 0.01); // recorded (ATG)
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
     input forced_induction: no_forced_induction();
@@ -840,6 +853,7 @@ public node street_exhaust {
             resonator: resonator,
             afterfire: afterfire,
             audio_volume: audio_volume,
+            impulse_response: impulse_response, dry_mix: 0.0,
             primary_tube_length: primary_tube_length,
             primary_flow_rate: primary_flow_rate,
             forced_induction: forced_induction);

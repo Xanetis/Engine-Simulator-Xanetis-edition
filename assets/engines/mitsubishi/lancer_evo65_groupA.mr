@@ -294,6 +294,7 @@ public node mitsubishi_4g63t_groupA {
 
     // Twin-scroll manifold -> turbine -> 3" pipe, race cat, rally silencer.
     exhaust_pipe exhaust0(
+        impulse_response: ir_lib.minimal_muffling_01, dry_mix: 0.0, // recorded (ATG) sound
         length: 3.0 * units.m,                // [est] rear exit
         diameter: 3.0 * units.inch,
         muffler: 0.2,
