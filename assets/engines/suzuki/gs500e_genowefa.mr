@@ -1,0 +1,376 @@
+// Suzuki GS500E (1993) "Genowefa" - 487 cc air-cooled parallel twin
+// Xan & Claude. Built on the Xan & Claude fork of Engine Simulator
+// (exhaust_pipe node); the stock app will not compile it.
+//
+// Data used:
+// - 487 cc, bore 74.0 x stroke 56.6 mm, CR 9.0:1, DOHC 2 valves/cyl,
+//   air-cooled, 180-degree crank (fires 180 / 540), 2 x Mikuni BSR CV carbs.
+// - 52 hp (38 kW) @ 9200 rpm, 41 Nm @ 7500 rpm (unrestricted version;
+//   the 34 kW / 45.5 hp version peaks at the same revs).
+// - Primary 2.714 (76/28), final 2.437 (39/16), 1st 2.461, 2nd 1.777,
+//   6th 0.851; 3rd-5th [est]. 130/70-17 rear tyre.
+// - Stock 2-into-1 exhaust, single silencer on the right.
+// Calibration: the simulator overestimates NA torque, so burning efficiency
+// is 0.80 (like the RB26 calibration). Values marked [est] are estimates.
+// Fork harness dyno (2026-12-06): 41.5 Nm @ 7000, 52 PS @ 9000-10000, idle
+// ~1400-1500 rpm. Bottom end (below ~4500) is weaker than the real bike.
+
+import "engine_sim.mr"
+
+units units()
+constants constants()
+impulse_response_library ir_lib()
+label cycle(2 * 360 * units.deg)
+
+private node wires {
+    output wire1: ignition_wire();
+    output wire2: ignition_wire();
+}
+
+private node gs_ignition {
+    input wires;
+    input timing_curve;
+    input rev_limit: 10800 * units.rpm;
+    alias output __out:
+        ignition_module(
+            timing_curve: timing_curve,
+            rev_limit: rev_limit,
+            limiter_duration: 0.08 // [est]
+        )
+            // 180-degree crank: 1, 180 deg later 2, then 540 deg gap
+            .connect_wire(wires.wire1, (0.0 / 4.0) * cycle)
+            .connect_wire(wires.wire2, (1.0 / 4.0) * cycle);
+}
+
+private node gs_camshaft_builder {
+    input intake_lobe_profile;
+    input exhaust_lobe_profile;
+    input intake_lobe_center: 105 * units.deg;
+    input exhaust_lobe_center: 105 * units.deg;
+    input advance: 0.0 * units.deg;
+    input base_radius: 14.0 * units.mm; // [est]
+
+    output intake_cam: _intake_cam;
+    output exhaust_cam: _exhaust_cam;
+
+    camshaft_parameters params(
+        advance: advance,
+        base_radius: base_radius
+    )
+
+    camshaft _intake_cam(params, lobe_profile: intake_lobe_profile)
+    camshaft _exhaust_cam(params, lobe_profile: exhaust_lobe_profile)
+
+    label rot(180 * units.deg)
+    label rot360(360 * units.deg)
+
+    _exhaust_cam
+        .add_lobe((rot360 - exhaust_lobe_center) + 0 * rot) // 1
+        .add_lobe((rot360 - exhaust_lobe_center) + 1 * rot) // 2
+
+    _intake_cam
+        .add_lobe(rot360 + intake_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 + intake_lobe_center + 1 * rot) // 2
+}
+
+private node gs_head {
+    input intake_camshaft;
+    input exhaust_camshaft;
+    // 243.4 cc per cylinder, CR 9.0:1 -> 243.4 / 8.0 = 30.4 cc
+    input chamber_volume: 30.4 * units.cc;
+    input intake_runner_volume: 70.0 * units.cc; // [est]
+    input intake_runner_cross_section_area: 33.0 * units.mm * 33.0 * units.mm; // [est] carb bore
+    input exhaust_runner_volume: 40.0 * units.cc; // [est]
+    input exhaust_runner_cross_section_area: 32.0 * units.mm * 32.0 * units.mm; // [est]
+
+    input flow_attenuation: 1.0;
+    input lift_scale: 1.0;
+    input flip_display: false;
+    alias output __out: head;
+
+    // [est] one ~36 mm intake valve, cfm @ 28 inH2O
+    function intake_flow(50 * units.thou)
+    intake_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 25 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 55 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 82 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 105 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 122 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 133 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 140 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 144 * flow_attenuation)
+
+    // [est] one ~31 mm exhaust valve
+    function exhaust_flow(50 * units.thou)
+    exhaust_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 20 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 45 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 66 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 83 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 95 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 103 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 108 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 111 * flow_attenuation)
+
+    generic_cylinder_head head(
+        chamber_volume: chamber_volume,
+        intake_runner_volume: intake_runner_volume,
+        intake_runner_cross_section_area: intake_runner_cross_section_area,
+        exhaust_runner_volume: exhaust_runner_volume,
+        exhaust_runner_cross_section_area: exhaust_runner_cross_section_area,
+
+        intake_port_flow: intake_flow,
+        exhaust_port_flow: exhaust_flow,
+        valvetrain: standard_valvetrain(
+            intake_camshaft: intake_camshaft,
+            exhaust_camshaft: exhaust_camshaft
+        ),
+        flip_display: flip_display
+    )
+}
+
+private node turbulence_to_flame_speed_ratio {
+    alias output __out:
+        function(5.0)
+            .add_sample(0.0, 3.0)
+            .add_sample(5.0, 1.5 * 5.0)
+            .add_sample(10.0, 1.75 * 10.0)
+            .add_sample(15.0, 2.0 * 15.0)
+            .add_sample(20.0, 2.0 * 20.0)
+            .add_sample(25.0, 2.0 * 25.0)
+            .add_sample(30.0, 2.0 * 30.0)
+            .add_sample(35.0, 2.0 * 35.0)
+            .add_sample(40.0, 2.0 * 40.0)
+            .add_sample(45.0, 2.0 * 45.0);
+}
+
+public node suzuki_gs500e {
+    alias output __out: engine;
+
+    wires wires()
+
+    engine engine(
+        name: "Suzuki GS500E Genowefa [I2]",
+        starter_torque: 30 * units.lb_ft,
+        starter_speed: 400 * units.rpm,
+        redline: 10500 * units.rpm,
+        throttle_gamma: 2.0,
+        fuel: fuel(
+            max_burning_efficiency: 0.80, // calibration, see header
+            turbulence_to_flame_speed_ratio: turbulence_to_flame_speed_ratio()
+        ),
+        hf_gain: 0.01,
+        noise: 0.6,
+        jitter: 0.25,
+        simulation_frequency: 20000
+    )
+
+    label stroke(56.6 * units.mm)
+    label bore(74.0 * units.mm)
+    label rod_length(110.0 * units.mm)       // [est]
+    label rod_mass(300 * units.g)            // [est]
+    label compression_height(26.0 * units.mm) // [est]
+    label crank_mass(7 * units.kg)           // [est] incl. balancer share
+    label flywheel_mass(1.8 * units.kg)      // [est] alternator rotor
+    label flywheel_radius(3.0 * units.inch)
+
+    label crank_moment(
+        disk_moment_of_inertia(mass: crank_mass, radius: stroke / 2)
+    )
+    label flywheel_moment(
+        disk_moment_of_inertia(mass: flywheel_mass, radius: flywheel_radius)
+    )
+    label other_moment( // cams, chain, clutch basket, balancer [est]
+        disk_moment_of_inertia(mass: 2 * units.kg, radius: 4.0 * units.cm)
+    )
+
+    crankshaft c0(
+        throw: stroke / 2,
+        flywheel_mass: flywheel_mass,
+        mass: crank_mass,
+        friction_torque: 3.0 * units.lb_ft,
+        moment_of_inertia:
+            crank_moment + flywheel_moment + other_moment,
+        position_x: 0.0,
+        position_y: 0.0,
+        tdc: constants.pi / 2
+    )
+
+    // 180-degree parallel twin
+    rod_journal rj0(angle: 0 * units.deg)
+    rod_journal rj1(angle: 180 * units.deg)
+
+    c0
+        .add_rod_journal(rj0)
+        .add_rod_journal(rj1)
+
+    piston_parameters piston_params(
+        mass: (260 + 70) * units.g, // [est] piston + pin/rings
+        blowby: 0,
+        compression_height: compression_height,
+        wrist_pin_position: 0 * units.mm,
+        displacement: 0.0
+    )
+
+    connecting_rod_parameters cr_params(
+        mass: rod_mass,
+        moment_of_inertia: rod_moment_of_inertia(
+            mass: rod_mass,
+            length: rod_length
+        ),
+        center_of_mass: 0.0,
+        length: rod_length
+    )
+
+    cylinder_bank_parameters bank_params(
+        bore: bore,
+        deck_height: stroke / 2 + rod_length + compression_height
+    )
+
+    // Airbox -> 2 x 33 mm CV carbs -> short rubber manifolds.
+    intake intake(
+        plenum_volume: 0.6 * units.L,                // [est]
+        plenum_cross_section_area: 20.0 * units.cm2, // [est]
+        intake_flow_rate: k_carb(340.0),             // [est] airbox + carbs
+        runner_flow_rate: k_carb(300.0),             // [est]
+        runner_length: 5.0 * units.inch,             // [est]
+        idle_flow_rate: k_carb(0.0),
+        idle_throttle_plate_position: 0.997,
+        velocity_decay: 0.5
+    )
+
+    // Stock 2-into-1: ~38 mm headers -> collector -> single silencer.
+    exhaust_pipe exhaust0(
+        length: 1.5 * units.m,                // [est]
+        diameter: 1.75 * units.inch,          // [est]
+        muffler: 0.6,
+        cat: 0.0,
+        resonator: 0.0,
+        reverb: 0.05,
+        rasp: 0.35,
+        afterfire: 0.3,                       // CV carbs pop a little on overrun
+        audio_volume: 1.0,
+        primary_tube_length: 24.0 * units.inch,
+        primary_flow_rate: k_carb(200.0)
+    )
+
+    label runner(1.0 * units.inch)
+
+    cylinder_bank b0(bank_params, angle: 0)
+    b0
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.1)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj0,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire1,
+            primary_length: 2.0 * runner,
+            sound_attenuation: 1.0
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.08)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj1,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire2,
+            primary_length: 1.0 * runner,
+            sound_attenuation: 0.92
+        )
+
+    engine
+        .add_cylinder_bank(b0)
+
+    engine.add_crankshaft(c0)
+
+    // [est] street cams sized for the 9200 rpm power peak
+    harmonic_cam_lobe intake_lobe(
+        duration_at_50_thou: 248 * units.deg,
+        gamma: 1.0,
+        lift: 9.0 * units.mm,
+        steps: 100
+    )
+
+    harmonic_cam_lobe exhaust_lobe(
+        duration_at_50_thou: 244 * units.deg,
+        gamma: 1.0,
+        lift: 8.0 * units.mm,
+        steps: 100
+    )
+
+    gs_camshaft_builder camshaft(
+        intake_lobe_profile: intake_lobe,
+        exhaust_lobe_profile: exhaust_lobe,
+        intake_lobe_center: 105 * units.deg,
+        exhaust_lobe_center: 105 * units.deg
+    )
+
+    b0.set_cylinder_head (
+        gs_head(
+            intake_camshaft: camshaft.intake_cam,
+            exhaust_camshaft: camshaft.exhaust_cam,
+            flow_attenuation: 1.08
+        )
+    )
+
+    // [est] transistorised ignition, ~10 deg at idle. Spacing = radius.
+    function timing_curve(1000 * units.rpm)
+    timing_curve
+        .add_sample(0000 * units.rpm, 10 * units.deg)
+        .add_sample(1000 * units.rpm, 10 * units.deg)
+        .add_sample(2000 * units.rpm, 14 * units.deg)
+        .add_sample(3000 * units.rpm, 22 * units.deg)
+        .add_sample(4000 * units.rpm, 30 * units.deg)
+        .add_sample(5000 * units.rpm, 34 * units.deg)
+        .add_sample(6000 * units.rpm, 35 * units.deg)
+        .add_sample(7000 * units.rpm, 35 * units.deg)
+        .add_sample(8000 * units.rpm, 35 * units.deg)
+        .add_sample(9000 * units.rpm, 35 * units.deg)
+        .add_sample(10000 * units.rpm, 35 * units.deg)
+        .add_sample(11000 * units.rpm, 35 * units.deg)
+        .add_sample(12000 * units.rpm, 35 * units.deg)
+
+    engine.add_ignition_module(
+        gs_ignition(
+            wires: wires,
+            timing_curve: timing_curve,
+            rev_limit: 10800 * units.rpm
+        )
+    )
+}
+
+// ~190 kg wet + rider [est]
+private node gs500e_vehicle {
+    alias output __out:
+        vehicle(
+            mass: 270 * units.kg,
+            drag_coefficient: 0.75,           // [est] naked bike + rider
+            cross_sectional_area: (30 * units.inch) * (39 * units.inch),
+            diff_ratio: 2.714 * 2.437,        // primary x final (6.614)
+            tire_radius: 307 * units.mm,      // 130/70-17
+            rolling_resistance: 120 * units.N
+        );
+}
+
+// 6-speed constant mesh. 3rd-5th [est].
+private node gs500e_transmission {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 60 * units.lb_ft
+        )
+        .add_gear(2.461)
+        .add_gear(1.777)
+        .add_gear(1.380)
+        .add_gear(1.125)
+        .add_gear(0.961)
+        .add_gear(0.851);
+}
+
+public node main {
+    set_engine(suzuki_gs500e())
+    set_vehicle(gs500e_vehicle())
+    set_transmission(gs500e_transmission())
+}
