@@ -569,6 +569,7 @@ private node _exhaust_system => __engine_sim__exhaust_system {
     input forced_induction [forced_induction_channel];
     input rasp [float];
     input afterfire [float];
+    input dry_mix [float];
     alias output __out [exhaust_system_channel];
 }
 
@@ -585,6 +586,7 @@ public node exhaust_system {
     input forced_induction: no_forced_induction();
     input rasp: 0.0;   // shock steepening of loud pulses, 0..1 (Xan & Claude)
     input afterfire: 0.0;  // overrun pops / crackles, 0..1 (Xan & Claude)
+    input dry_mix: 0.0;    // raw exhaust signal next to the IR, 0..1 (Xan & Claude)
     alias output __out [_exhaust_system]:
         _exhaust_system(
             length: length,
@@ -597,7 +599,8 @@ public node exhaust_system {
             impulse_response: impulse_response,
             forced_induction: forced_induction,
             rasp: rasp,
-            afterfire: afterfire
+            afterfire: afterfire,
+            dry_mix: dry_mix
         );
 }
 
@@ -733,6 +736,7 @@ public node pipe_impulse_response => __engine_sim__pipe_impulse_response {
 // cross-section and outlet restriction follow the pipe, cat and muffler).
 // rasp: shock steepening of loud pulses (open pipes 0.5-0.8, 0 = linear).
 // afterfire: overrun pops and crackles after a pull, 0..1 (0 = off).
+// dry_mix: share of the raw exhaust signal next to the pipe response (default 0.03).
 // Use it in place of exhaust_system(...).
 public node exhaust_pipe {
     input length: 3.0 * units.m;
@@ -744,6 +748,7 @@ public node exhaust_pipe {
     input metal: -1.0;
     input rasp: 0.0;
     input afterfire: 0.0;
+    input dry_mix: 0.03;   // a little raw signal keeps the pipe from sounding hollow
     input audio_volume: 1.0;
     input primary_tube_length: 10.0 * units.inch;
     input primary_flow_rate: k_carb(300.0);
@@ -775,7 +780,8 @@ public node exhaust_pipe {
                     metal: metal),
             forced_induction: forced_induction,
             rasp: rasp,
-            afterfire: afterfire
+            afterfire: afterfire,
+            dry_mix: dry_mix
         );
 }
 

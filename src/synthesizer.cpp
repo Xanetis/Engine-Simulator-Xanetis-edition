@@ -16,6 +16,7 @@ Synthesizer::Synthesizer() {
     m_auxChannelCount = 0;
     m_turboEnabled = false;
     m_rasp = nullptr;
+    m_dryMix = nullptr;
     m_inputBufferSize = 0;
     m_inputWriteOffset = 0.0;
     m_inputSamplesRead = 0;
@@ -44,7 +45,8 @@ void Synthesizer::initialize(const Parameters &p) {
     m_inputChannelCount = p.inputChannelCount + p.auxChannelCount;
     m_turboEnabled = false;
     m_rasp = new float[m_audioChannelCount];
-    for (int i = 0; i < m_audioChannelCount; ++i) m_rasp[i] = 0.0f;
+    m_dryMix = new float[m_audioChannelCount];
+    for (int i = 0; i < m_audioChannelCount; ++i) { m_rasp[i] = 0.0f; m_dryMix[i] = 0.0f; }
     m_inputBufferSize = p.inputBufferSize;
     m_inputWriteOffset = p.inputBufferSize;
     m_audioBufferSize = p.audioBufferSize;
@@ -141,10 +143,12 @@ void Synthesizer::destroy() {
     delete[] m_inputChannels;
     delete[] m_filters;
     delete[] m_rasp;
+    delete[] m_dryMix;
 
     m_inputChannels = nullptr;
     m_filters = nullptr;
     m_rasp = nullptr;
+    m_dryMix = nullptr;
 
     m_inputChannelCount = 0;
 }
@@ -271,6 +275,12 @@ void Synthesizer::setTurboSound(const TurboSound::Parameters &params) {
     m_turboEnabled = m_auxChannelCount >= 1 + TurboSound::ControlCount;
 }
 
+void Synthesizer::setDryMix(int channel, float dry) {
+    if (channel >= 0 && channel < m_audioChannelCount) {
+        m_dryMix[channel] = std::max(0.0f, std::min(1.0f, dry));
+    }
+}
+
 void Synthesizer::setRasp(int channel, float amount) {
     if (channel >= 0 && channel < m_audioChannelCount) {
         m_rasp[channel] = std::max(0.0f, std::min(1.0f, amount));
@@ -338,9 +348,10 @@ int16_t Synthesizer::renderAudio(int inputSample) {
             v_in = m_filters[i].rasp.f(v_in, m_rasp[i], engineLoad);
         }
 
+        const float conv = convAmount * (1.0f - m_dryMix[i]);
         const float v =
-            convAmount * m_filters[i].convolution.f(v_in)
-            + (1 - convAmount) * v_in;
+            conv * m_filters[i].convolution.f(v_in)
+            + (1 - conv) * v_in;
 
         signal += v;
     }

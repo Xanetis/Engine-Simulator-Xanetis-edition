@@ -231,6 +231,7 @@ void Simulator::initializeSynthesizer() {
 
     for (int i = 0; i < m_engine->getExhaustSystemCount(); ++i) {
         m_synthesizer.setRasp(i, (float)m_engine->getExhaustSystem(i)->getRasp());
+        m_synthesizer.setDryMix(i, (float)m_engine->getExhaustSystem(i)->getDryMix());
     }
 
     if (m_engine->getForcedInductionCount() > 0) {

@@ -105,6 +105,10 @@ class Synthesizer {
 
         // Shock-steepening "rasp" on one exhaust channel, 0..1 (Xan & Claude).
         void setRasp(int channel, float amount);
+
+        // Share of the raw (unconvolved) signal mixed next to the IR on one channel,
+        // on top of the global convolution level (Xan & Claude).
+        void setDryMix(int channel, float dry);
         AudioParameters getAudioParameters();
         void setAudioParameters(const AudioParameters &params);
 
@@ -118,6 +122,7 @@ class Synthesizer {
         int m_auxChannelCount;
         TurboSound m_turboSound;
         float *m_rasp;
+        float *m_dryMix;
         bool m_turboEnabled;
         int m_inputBufferSize;
         int m_inputSamplesRead;

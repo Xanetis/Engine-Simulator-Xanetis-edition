@@ -41,6 +41,7 @@ namespace es_script {
             addInput("velocity_decay", &m_parameters.velocityDecay);
             addInput("rasp", &m_parameters.rasp);
             addInput("afterfire", &m_parameters.afterfire);
+            addInput("dry_mix", &m_parameters.dryMix);
             addInput("impulse_response", &m_impulseResponse, InputTarget::Type::Object);
             addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 
