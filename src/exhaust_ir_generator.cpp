@@ -98,6 +98,9 @@ std::vector<int16_t> ExhaustIrGenerator::generate(const Parameters &p, double *v
     OnePoleLowPass catLp;
     catLp.set(16000.0 * std::pow(6000.0 / 16000.0, cat), fs);
 
+    // The IR is the pipe's response to a sharp pulse. How sharp the real
+    // blowdown pulse is depends on load and rpm; the synthesizer shapes that
+    // before the convolution (see Synthesizer, "blowdown").
     std::vector<double> reflected(n, 0.0);
     std::vector<double> out(n, 0.0);
     for (int i = 0; i < n; ++i) {
@@ -139,11 +142,12 @@ std::vector<int16_t> ExhaustIrGenerator::generate(const Parameters &p, double *v
     // lower for wider pipes) that last tens of milliseconds: that sustained
     // shimmer is what makes an exhaust sound like metal rather than plastic
     // (plastic damps its wall vibration within a couple of milliseconds).
-    // Amount: "metal" 0..1 (negative = automatic, 1 - muffler); the muffler
+    // Amount: "metal" 0..1 (negative = automatic, 0.5 x (1 - muffler)); the muffler
     // packing damps it further.
     {
+        // Automatic: 0.5 for an open pipe (1.0 already sounds like a box of nails).
         const double metal = (p.metal < 0)
-            ? (1.0 - muffler)
+            ? 0.5 * (1.0 - muffler)
             : clampd(p.metal, 0.0, 1.0) * (1.0 - 0.7 * muffler);
         if (metal > 0.001) {
             double peak = 0;

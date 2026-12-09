@@ -39,8 +39,9 @@ class Synthesizer {
         struct Parameters {
             int inputChannelCount = 1;      // audio (exhaust) channels
             int auxChannelCount = 0;        // control channels after them:
-                                            //   [0] engine load (manifold pressure, atm)
-                                            //   [1..4] turbo sound controls (if any)
+                                            //   [0] rasp drive (manifold pressure in atm x rpm factor)
+                                            //   [1] blowdown sharpness 0..1
+                                            //   [2..5] turbo sound controls (if any)
             int inputBufferSize = 1024;
             int audioBufferSize = 44100;
             float inputSampleRate = 10000;
@@ -62,6 +63,7 @@ class Synthesizer {
             LowPassFilter inputDcFilter;
             ButterworthLowPassFilter<double> antialiasing;
             RaspFilter rasp;
+            float blowdown = 0.0f;   // one-pole state of the blowdown softening
         };
 
     public:
@@ -105,6 +107,12 @@ class Synthesizer {
 
         // Shock-steepening "rasp" on one exhaust channel, 0..1 (Xan & Claude).
         void setRasp(int channel, float amount);
+
+        // Load/rpm dependent softening of the exhaust pulses before the pipe IR
+        // (only for generated pipe IRs).
+        void setBlowdownShaping(int channel, bool enabled);
+
+        enum { EngineControlCount = 2 };
         AudioParameters getAudioParameters();
         void setAudioParameters(const AudioParameters &params);
 
@@ -118,6 +126,7 @@ class Synthesizer {
         int m_auxChannelCount;
         TurboSound m_turboSound;
         float *m_rasp;
+        bool *m_blowdownShaping;
         bool m_turboEnabled;
         int m_inputBufferSize;
         int m_inputSamplesRead;

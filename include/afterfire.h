@@ -30,6 +30,7 @@ class Afterfire {
         double getHeat() const { return m_heat; }
         bool isOverrun() const { return m_overrun; }
         int getPopCount() const { return m_popCount; }
+        bool isPopping() const;   // any cylinder currently popping
 
     protected:
         struct Pop {
