@@ -28,6 +28,7 @@ namespace es_script {
             p.cat = m_cat;
             p.resonator = m_resonator;
             p.reverb = m_reverb;
+            p.metal = m_metal;
             p.speedOfSound = m_speedOfSound;
 
             double volume = 0.01;
@@ -51,6 +52,7 @@ namespace es_script {
             addInput("cat", &m_cat);
             addInput("resonator", &m_resonator);
             addInput("reverb", &m_reverb);
+            addInput("metal", &m_metal);
             addInput("speed_of_sound", &m_speedOfSound);
             addInput("volume", &m_pipeVolume);
 
@@ -64,6 +66,7 @@ namespace es_script {
         double m_cat = 0.0;
         double m_resonator = 0.0;
         double m_reverb = 0.0;
+        double m_metal = -1.0;
         double m_speedOfSound = 480.0;
         double m_pipeVolume = 1.0;
 

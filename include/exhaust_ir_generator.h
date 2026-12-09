@@ -29,6 +29,7 @@ class ExhaustIrGenerator {
             double cat = 0.0;               // 0 = none .. 1 = catalytic converter
             double resonator = 0.0;         // 0..1, notches the main drone
             double reverb = 0.0;            // 0..1, outdoor ambience tail
+            double metal = -1.0;            // 0..1 steel shell ringing, < 0 = automatic (1 - muffler)
             double speedOfSound = 480.0;    // [m/s] hot exhaust gas (~600 K)
             double sampleRate = 44100.0;
             double duration = 0.22;         // [s] (the synthesizer uses <= 10000 samples)

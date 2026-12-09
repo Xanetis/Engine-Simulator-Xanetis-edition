@@ -76,13 +76,17 @@ std::vector<int16_t> ExhaustIrGenerator::generate(const Parameters &p, double *v
     // ---- waveguide -----------------------------------------------------------
     const double roundTrip = 2.0 * length / c * fs;  // [samples]
 
-    // Tailpipe: reflects (inverted) below ~ka = 0.6, radiates above. The fast
-    // exhaust jet (Mach ~0.1-0.3 under load) weakens the low-frequency reflection
-    // a lot compared with still air, so the resonances are broad and much of the
-    // bass radiates. A muffler at the end absorbs part of the reflected wave.
-    OnePoleLowPass openLp;
-    openLp.set(clampd(0.6 * c / (2 * Pi * radius), 300.0, 8000.0), fs);
-    const double gOpen = 0.70 * (1.0 - 0.6 * muffler);
+    // Tailpipe: only the low end reflects (inverted); the fast, hot exhaust jet
+    // and the radiation at the end let the mid and high frequencies out. Mid
+    // reflections were what made the pipe sound like a hollow plastic tube
+    // (a regular comb of echoes in 200-1500 Hz), so the reflection crossover sits
+    // low (~500 Hz for 2.5") with a 12 dB/oct slope. The drone (quarter-wave
+    // resonances in the bass) stays. A muffler absorbs part of the reflection.
+    OnePoleLowPass openLp, openLp2;
+    const double reflectCutoff = clampd(0.22 * c / (2 * Pi * radius), 150.0, 1500.0);
+    openLp.set(reflectCutoff, fs);
+    openLp2.set(reflectCutoff, fs);
+    const double gOpen = 0.75 * (1.0 - 0.6 * muffler);
 
     // Engine side: valves/collector reflect in phase; a cat absorbs some of it.
     const double rSource = 0.85 * (1.0 - 0.35 * cat);
@@ -112,7 +116,7 @@ std::vector<int16_t> ExhaustIrGenerator::generate(const Parameters &p, double *v
         returning = catLp.f(lossLp.f(returning * gLoss));
 
         const double arriving = input + rSource * returning;
-        const double r = -gOpen * openLp.f(arriving);
+        const double r = -gOpen * openLp2.f(openLp.f(arriving));
         reflected[i] = r;
 
         // Listener close to the tailpipe (how exhausts are recorded): near-field
@@ -131,28 +135,35 @@ std::vector<int16_t> ExhaustIrGenerator::generate(const Parameters &p, double *v
     }
 
     // ---- metal pipe walls -------------------------------------------------------
-    // The steel shell rings in a few lightly damped modes (2-6 kHz, lower for
-    // wider pipes): the hard, metallic edge of an open exhaust. Damped by the
-    // muffler packing.
+    // A steel shell rings in many lightly damped, inharmonic modes (~2-11 kHz,
+    // lower for wider pipes) that last tens of milliseconds: that sustained
+    // shimmer is what makes an exhaust sound like metal rather than plastic
+    // (plastic damps its wall vibration within a couple of milliseconds).
+    // Amount: "metal" 0..1 (negative = automatic, 1 - muffler); the muffler
+    // packing damps it further.
     {
-        const double metal = 1.0 - muffler;
+        const double metal = (p.metal < 0)
+            ? (1.0 - muffler)
+            : clampd(p.metal, 0.0, 1.0) * (1.0 - 0.7 * muffler);
         if (metal > 0.001) {
             double peak = 0;
             for (double v : out) peak = std::max(peak, std::abs(v));
 
             const double scaleF = std::pow(1.0 / dRatio, 0.3);
-            const double modes[] = { 2300.0, 3650.0, 5200.0 };
-            const double levels[] = { 1.0, 0.7, 0.45 };
+            // Kept above ~2 kHz: ringing in the mids reads as a hollow tube, not metal.
+            const double modes[] = { 2200.0, 2850.0, 3500.0, 4250.0, 5100.0,
+                                     6000.0, 7000.0, 8100.0, 9300.0, 10600.0 };
+            const double levels[] = { 0.9, 1.0, 0.95, 0.85, 0.75, 0.65, 0.55, 0.45, 0.4, 0.35 };
             std::vector<double> ring(n, 0.0);
-            for (int k = 0; k < 3; ++k) {
+            for (int k = 0; k < 10; ++k) {
                 Biquad mode;
-                mode.bandPass(modes[k] * scaleF, 18.0, fs);
+                mode.bandPass(modes[k] * scaleF, 120.0, fs);   // decay ~10-30 ms
                 for (int i = 0; i < n; ++i) ring[i] += levels[k] * mode.f(out[i]);
             }
 
             double ringPeak = 0;
             for (double v : ring) ringPeak = std::max(ringPeak, std::abs(v));
-            const double g = (ringPeak > 0) ? 0.22 * metal * peak / ringPeak : 0.0;
+            const double g = (ringPeak > 0) ? 0.30 * metal * peak / ringPeak : 0.0;
             for (int i = 0; i < n; ++i) out[i] += g * ring[i];
         }
     }
