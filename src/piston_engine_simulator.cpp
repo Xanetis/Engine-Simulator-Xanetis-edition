@@ -317,6 +317,23 @@ void PistonEngineSimulator::simulateStep_() {
     const int exhaustSystemCount = m_engine->getExhaustSystemCount();
     const int intakeCount = m_engine->getIntakeCount();
     const double fluidTimestep = timestep / m_fluidSimulationSteps;
+
+    if (m_pipeCount > 0) {
+        // Overrun detector for the pipe turbulence (Xan & Claude): closed throttle and falling
+        // rpm; smoothed (~50 ms) so it fades in and out.
+        const double rpm = m_engine->getRpm();
+        const double rate = (rpm - m_pipeLastRpm) / timestep;
+        m_pipeLastRpm = rpm;
+        m_pipeRpmRate += (timestep / (0.05 + timestep)) * (rate - m_pipeRpmRate);
+        // Closed throttle from the throttle itself (intake vacuum differs a lot between engines:
+        // a carburetted twin idles at ~75 kPa, a turbo four holds pressure after a lift).
+        // (Engine::getThrottle() is the plate closure, 1 = shut: use the pedal, 0 = released.)
+        const double pedal = m_engine->getSpeedControl();
+        const double sMap = std::max(0.0, std::min(1.0, (0.08 - pedal) / 0.05));
+        const double sFall = std::max(0.0, std::min(1.0, (-m_pipeRpmRate - 30.0) / 170.0));   // full from -200 rpm/s
+        m_pipeOverrun += (timestep / (0.05 + timestep)) * (sMap * sFall - m_pipeOverrun);
+        for (int j = 0; j < exhaustSystemCount; ++j) m_engine->getExhaustSystem(j)->setPipeTurbulenceScale(m_pipeOverrun);
+    }
     for (int i = 0; i < m_fluidSimulationSteps; ++i) {
         for (int j = 0; j < exhaustSystemCount; ++j) {
             m_engine->getExhaustSystem(j)->process(fluidTimestep);

@@ -143,11 +143,13 @@ void ExhaustSystem::pipeStep(double dt) {
     // (the coupling is solved for it), so no filter there.
     if (m_pipeFeedback) mdot = x;
 
-    if (m_pipeTurbulence > 0 && mdot != 0) {
-        // Turbulence of the jet through the valve gap / runner: a zero-mean broadband
+    if (m_pipeTurbulence * m_turbScale > 0 && mdot != 0) {
+        // Turbulence of the jet through the valve gap / runner on OVERRUN: a zero-mean broadband
         // fluctuation (300 Hz .. 6 kHz) proportional to the flow, so the mean flow is kept.
-        // Deterministic generator: renders stay repeatable. Real exhausts never repeat a cycle
-        // exactly; without this the harmonics stood ~50 dB above the floor on overrun (a whine).
+        // Deterministic generator: renders stay repeatable. Without combustion every cycle is the
+        // same and the harmonics stood ~50 dB above the floor (a whine like a circular saw); under
+        // load combustion is irregular enough and this sounded like gravel (Dominik), hence the
+        // scale from the simulator (closed throttle and falling rpm only).
         double g = 0;
         for (int k = 0; k < 4; ++k) {                      // ~Gaussian from 4 uniforms
             m_turbRng ^= m_turbRng << 13; m_turbRng ^= m_turbRng >> 7; m_turbRng ^= m_turbRng << 17;
@@ -161,7 +163,7 @@ void ExhaustSystem::pipeStep(double dt) {
         m_turbLpY += aLp * (hp - m_turbLpY);
         const double norm = std::sqrt(0.5 * rate / (6000.0 - 300.0));   // back to ~unit rms
         const double n = std::max(-3.0, std::min(3.0, m_turbLpY * norm));
-        mdot += m_pipeTurbulence * std::abs(mdot) * n;
+        mdot += m_pipeTurbulence * m_turbScale * std::abs(mdot) * n;
     }
 
     const double T = (m_pipeDmPos > 0) ? m_pipeDmT / m_pipeDmPos : m_pipeLastT;

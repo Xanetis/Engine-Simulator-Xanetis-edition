@@ -44,7 +44,7 @@ class ExhaustSystem : public Part {
             double pipeMuffler = 0.0;           // 0..1: rear chamber (area ratio 1 + 8 m, packing, baffles)
             double pipeCat = 0.0;               // 0..1: catalytic converter (monolith resistance)
             double pipeResonator = 0.0;         // 0..1: mid-pipe chamber
-            double pipeTurbulence = 0.0;        // valve-jet turbulence: broadband flow fluctuation, x |mdot|
+            double pipeTurbulence = 0.45;       // valve-jet turbulence on overrun: broadband flow fluctuation, x |mdot|
         };
 
     public:
@@ -81,6 +81,8 @@ class ExhaustSystem : public Part {
         void pipeStep(double dt);
         void takePipeAudio(std::vector<float> &pressure, std::vector<float> &volumeFlux);
         inline bool pipeFeedback() const { return m_pipe != nullptr && m_pipeFeedback; }
+        // 0..1, how much of pipe_turbulence applies now (set by the simulator: overrun only).
+        inline void setPipeTurbulenceScale(double s) { m_turbScale = s; }
         // pipe_physics 2 with a turbocharger: the runners fill the turbine housing (the collector
         // volume, resized), which empties into the pipe through the turbine.
         inline bool pipeTurbine() const { return pipeFeedback() && m_forcedInduction != nullptr; }
@@ -132,7 +134,8 @@ class ExhaustSystem : public Part {
         double m_pipeLastInflow = 0;
         double m_pipeTurbineVolume = 1.5e-3;
         bool m_housingReady = false;
-        double m_pipeTurbulence = 0.0;
+        double m_pipeTurbulence = 0.45;
+        double m_turbScale = 0.0;
         uint64_t m_turbRng = 0x9E3779B97F4A7C15ull;
         double m_turbHpX = 0, m_turbHpY = 0, m_turbLpY = 0;
         double m_turbineK = 0, m_turbineDp = 0;

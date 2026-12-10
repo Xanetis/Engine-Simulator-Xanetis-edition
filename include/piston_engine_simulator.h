@@ -77,6 +77,7 @@ class PistonEngineSimulator : public Simulator {
 
         int m_fluidSimulationSteps;
         int m_pipeCount = 0;   // exhaust systems with pipe gas dynamics (Xan & Claude)
+        double m_pipeLastRpm = 0, m_pipeRpmRate = 0, m_pipeOverrun = 0;
 };
 
 #endif /* ATG_ENGINE_SIM_PISTON_ENGINE_SIMULATOR_H */
