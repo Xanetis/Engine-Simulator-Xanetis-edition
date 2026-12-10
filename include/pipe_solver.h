@@ -56,6 +56,12 @@ class PipeSolver {
         long long getStepCount() const { return m_steps; }
         double getLastMaxSpeed() const { return m_lastMaxSpeed; }
         Prim cell(int i) const { return toPrim(m_Q[2 + i]); }
+        // Volume-average pressure and temperature of the first `cells` cells (head section).
+        void headAverage(int cells, double &pressure, double &temperature) const;
+        double getArea() const { return m_area; }
+        // Gas taken out at the head (mdotIn < 0) comes from this many cells, by mass
+        // (pipe_physics 2: the collector mirrors a head section, not a single cell).
+        void setExtractionCells(int cells) { m_extractCells = cells; }
         double ambientDensity() const { return m_pAmb / (287.0 * m_TAmb); }
 
     protected:
@@ -89,6 +95,7 @@ class PipeSolver {
         double m_radY = 0, m_radU = 0;   // open-end impedance filter state
         long long m_steps = 0;
         int m_sinceViscosity = 0;
+        int m_extractCells = 1;
 };
 
 #endif /* ATG_ENGINE_SIM_PIPE_SOLVER_H */

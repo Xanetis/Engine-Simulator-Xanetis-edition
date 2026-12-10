@@ -116,6 +116,17 @@ void PipeSolver::updateViscosity() {
     }
 }
 
+void PipeSolver::headAverage(int cells, double &pressure, double &temperature) const {
+    cells = std::max(1, std::min(cells, m_N));
+    double p = 0, m = 0, e = 0;
+    for (int i = 2; i < 2 + cells; ++i) {
+        const Prim w = toPrim(m_Q[i]);
+        p += w.p; m += w.r; e += w.p / (m_gamma - 1);
+    }
+    pressure = p / cells;
+    temperature = (e * (m_gamma - 1)) / (m * m_R);   // mass-weighted
+}
+
 double PipeSolver::maxSignalSpeed() const {
     double s = 0;
     for (int i = 2; i <= m_N + 1; ++i) {
@@ -190,13 +201,28 @@ double PipeSolver::step(double dt, double mdotIn, double hIn) {
         m_Q[i].E -= c * (m_F[i].E - m_F[i - 1].E);
     }
 
-    // Valve injection into the first cell.
-    if (mdotIn != 0) {
+    // Valve injection into the first cell; extraction from the head cells by mass,
+    // at most half of their gas per step.
+    if (mdotIn > 0) {
         const double v = m_area * m_dx;
-        double h = hIn;
-        if (mdotIn < 0) { const Prim w = toPrim(m_Q[2]); h = (m_Q[2].E + w.p) / w.r; }
         m_Q[2].r += mdotIn * dt / v;
-        m_Q[2].E += mdotIn * h * dt / v;
+        m_Q[2].E += mdotIn * hIn * dt / v;
+    }
+    else if (mdotIn < 0) {
+        const int cells = std::max(1, std::min(m_extractCells, N));
+        double mass = 0;
+        for (int i = 2; i < 2 + cells; ++i) mass += m_Q[i].r;
+        mass *= m_area * m_dx;
+        const double take = std::min(-mdotIn * dt, 0.5 * mass);
+        const double f = take / mass;
+        for (int i = 2; i < 2 + cells; ++i) {
+            const Prim w = toPrim(m_Q[i]);
+            const double h = (m_Q[i].E + w.p) / w.r;          // specific total enthalpy
+            const double dr = f * m_Q[i].r;
+            m_Q[i].r -= dr;
+            m_Q[i].m -= f * m_Q[i].m;
+            m_Q[i].E -= dr * h;
+        }
     }
 
     // Wall friction (semi-implicit) and heat, positivity, signal speed: one pass.

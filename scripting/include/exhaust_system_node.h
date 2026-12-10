@@ -49,6 +49,7 @@ namespace es_script {
             addInput("pipe_cool_knee", &m_parameters.pipeCoolKnee);
             addInput("pipe_cool_eta", &m_parameters.pipeCoolEta);
             addInput("pipe_source_lowpass", &m_parameters.pipeSourceLowpass);
+            addInput("pipe_collector_length", &m_parameters.pipeCollectorLength);
             addInput("impulse_response", &m_impulseResponse, InputTarget::Type::Object);
             addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 

@@ -335,14 +335,16 @@ void PistonEngineSimulator::simulateStep_() {
                 CombustionChamber *chamber = m_engine->getChamber(j);
                 ExhaustSystem *exhaust =
                     chamber->getCylinderHead()->getExhaustSystem(chamber->getPiston()->getCylinderIndex());
-                if (!exhaust->hasPipe()) continue;
+                if (!exhaust->hasPipe() || exhaust->pipeFeedback()) continue;
                 const double dn = chamber->getLastIterationExhaustFlow();
                 const GasSystem &src = (dn >= 0) ? chamber->m_system : chamber->m_exhaustRunnerAndPrimary;
                 const double molarMass = (src.n() > 0) ? src.mass() / src.n() : 0.029;
                 exhaust->pipeInject(dn * molarMass, src.temperature());
             }
             for (int j = 0; j < exhaustSystemCount; ++j) {
-                m_engine->getExhaustSystem(j)->pipeStep(fluidTimestep);
+                ExhaustSystem *exhaust = m_engine->getExhaustSystem(j);
+                if (exhaust->pipeFeedback()) exhaust->pipeCollectFeedback();
+                exhaust->pipeStep(fluidTimestep);
             }
         }
     }
