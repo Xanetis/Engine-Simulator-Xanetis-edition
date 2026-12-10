@@ -361,29 +361,36 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
     const double Th = head.p / (head.r * pipe->getGasConstant());
     const double Z = std::sqrt(pipe->getGamma() * head.p / head.r) / pipe->getArea();   // [Pa / (kg/s)]
     const double mPrev = exhaust->getPipeLastInflow();
-    const double k = exhaust->getPrimaryFlowRate();
     const double M = units::AirMolecularMass;
 
-    // Runners of this exhaust (state after this step's valve flow).
-    struct Runner { GasSystem *gas; double P, T, hcr, chokeLimit, chokeRate, area; };
+    // Sources: the runners of this exhaust (state after this step's valve flow), or with a
+    // turbo the turbine housing, which flows into the pipe head through the turbine nozzle.
+    struct Runner { GasSystem *gas; double P, T, hcr, chokeLimit, chokeRate, area, k; };
     Runner runners[64];
     int n = 0;
-    for (int j = 0; j < m_engine->getCylinderCount() && n < 64; ++j) {
-        CombustionChamber *chamber = m_engine->getChamber(j);
-        CylinderHead *head_ = chamber->getCylinderHead();
-        if (head_->getExhaustSystem(chamber->getPiston()->getCylinderIndex()) != exhaust) continue;
-        GasSystem *g = &chamber->m_exhaustRunnerAndPrimary;
+    double offset = 0;
+    auto addSource = [&](GasSystem *g, double area, double k) {
         const int dof = g->degreesOfFreedom();
         runners[n++] = { g, g->pressure() + g->dynamicPressure(1.0, 0.0), g->temperature(),
-            g->heatCapacityRatio(), GasSystem::chokedFlowLimit(dof), GasSystem::chokedFlowRate(dof),
-            head_->getExhaustRunnerCrossSectionArea() };
+            g->heatCapacityRatio(), GasSystem::chokedFlowLimit(dof), GasSystem::chokedFlowRate(dof), area, k };
+    };
+    if (exhaust->pipeTurbine()) {
+        addSource(exhaust->getSystem(), exhaust->getCollectorCrossSectionArea(), exhaust->getTurbineFlowRate());
+    }
+    else {
+        for (int j = 0; j < m_engine->getCylinderCount() && n < 64; ++j) {
+            CombustionChamber *chamber = m_engine->getChamber(j);
+            CylinderHead *head_ = chamber->getCylinderHead();
+            if (head_->getExhaustSystem(chamber->getPiston()->getCylinderIndex()) != exhaust) continue;
+            addSource(&chamber->m_exhaustRunnerAndPrimary, head_->getExhaustRunnerCrossSectionArea(), exhaust->getPrimaryFlowRate());
+        }
     }
 
     auto totalFlow = [&](double p) {
         double sum = 0;
         for (int i = 0; i < n; ++i) {
             const Runner &r = runners[i];
-            sum += GasSystem::flowRate(k, r.P, p, r.T, Th, r.hcr, r.chokeLimit, r.chokeRate) * M;
+            sum += GasSystem::flowRate(r.k, r.P, p + offset, r.T, Th, r.hcr, r.chokeLimit, r.chokeRate) * M;
         }
         return sum;
     };
@@ -418,14 +425,14 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
     exhaustMix.p_inert = 1.0;
     exhaustMix.p_o2 = 0.0;
     GasSystem sink;
-    sink.initialize(pHead, units::volume(1000.0, units::m3), Th, exhaustMix);
+    sink.initialize(pHead + offset, units::volume(1000.0, units::m3), Th, exhaustMix);
     sink.setGeometry(units::distance(10.0, units::m), units::distance(10.0, units::m), 1.0, 0.0);
 
     double total = 0;
     for (int i = 0; i < n; ++i) {
         const Runner &r = runners[i];
         GasSystem::FlowParameters fp;
-        fp.k_flow = k;
+        fp.k_flow = r.k;
         fp.dt = dt;
         fp.crossSectionArea_0 = r.area;
         fp.crossSectionArea_1 = exhaust->getCollectorCrossSectionArea();
@@ -435,10 +442,18 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
         fp.system_1 = &sink;
         const double dn = GasSystem::flow(fp);              // [mol], + = runner -> pipe
         const double dm = dn * M;
-        exhaust->pipeInject(dm, (dn > 0) ? r.T : Th);
+        double Tin = (dn > 0) ? r.T : Th;
+        if (dn > 0 && exhaust->pipeTurbine()) {
+            // The turbine takes work out of the gas: expansion from the housing to the pipe head
+            // with 70% isentropic efficiency (the downstream gas is cooler and its pulses weaker).
+            const double pr = std::min(1.0, pHead / std::max(r.P, 1.0));
+            Tin = r.T * (1 - 0.7 * (1 - std::pow(pr, (r.hcr - 1) / r.hcr)));
+        }
+        exhaust->pipeInject(dm, Tin);
         total += dm;
     }
     exhaust->setPipeLastInflow(total / dt);
+    if (exhaust->pipeTurbine() && n > 0) exhaust->updateTurbine(runners[0].P - pHead, dt);
 }
 
 double PistonEngineSimulator::getTotalExhaustFlow() const {

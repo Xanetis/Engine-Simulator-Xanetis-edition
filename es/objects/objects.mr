@@ -577,6 +577,7 @@ private node _exhaust_system => __engine_sim__exhaust_system {
     input pipe_cool_knee [float];
     input pipe_cool_eta [float];
     input pipe_source_lowpass [float];
+    input pipe_turbine_volume [float];
     alias output __out [exhaust_system_channel];
 }
 
@@ -604,6 +605,7 @@ public node exhaust_system {
     input pipe_cool_knee: 600.0;            // [K] valve gas above this is cooled (port heat loss)
     input pipe_cool_eta: 0.31;
     input pipe_source_lowpass: 8000.0;      // [Hz] valve flow low-pass (engine step chatter)
+    input pipe_turbine_volume: 1.5 * units.L;   // pipe_physics 2 + turbo: turbine housing + manifold
     alias output __out [_exhaust_system]:
         _exhaust_system(
             length: length,
@@ -624,7 +626,8 @@ public node exhaust_system {
             pipe_wall_temperature: pipe_wall_temperature,
             pipe_cool_knee: pipe_cool_knee,
             pipe_cool_eta: pipe_cool_eta,
-            pipe_source_lowpass: pipe_source_lowpass
+            pipe_source_lowpass: pipe_source_lowpass,
+            pipe_turbine_volume: pipe_turbine_volume
         );
 }
 
@@ -776,6 +779,7 @@ public node exhaust_pipe {
     input physics: 0.0;    // 1 = sound from the 1D gas-dynamics pipe, 2 = + waves act on the engine (Xan & Claude)
     input physics_dx: 0.015 * units.m;
     input physics_source_lowpass: 8000.0;
+    input physics_turbine_volume: 1.5 * units.L;   // with forced_induction: turbine housing + manifold
     // Sound colouring: by default computed from the geometry above (experimental);
     // pass a recorded one instead, e.g. impulse_response: ir_lib.minimal_muffling_01
     // (then usually dry_mix: 0.0).
@@ -815,7 +819,8 @@ public node exhaust_pipe {
             dry_mix: dry_mix,
             pipe_physics: physics,
             pipe_dx: physics_dx,
-            pipe_source_lowpass: physics_source_lowpass
+            pipe_source_lowpass: physics_source_lowpass,
+            pipe_turbine_volume: physics_turbine_volume
         );
 }
 

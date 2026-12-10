@@ -39,6 +39,7 @@ class ExhaustSystem : public Part {
             double pipeCoolKnee = 600.0;        // [K] valve gas above this is cooled (port heat loss)
             double pipeCoolEta = 0.31;          //     T -> knee + (T - knee) * eta
             double pipeSourceLowpass = 8000.0;  // [Hz] valve flow low-pass (engine step chatter)
+            double pipeTurbineVolume = 1.5e-3;  // [m^3] turbine housing + manifold (pipe_physics 2 with a turbo)
         };
 
     public:
@@ -75,6 +76,14 @@ class ExhaustSystem : public Part {
         void pipeStep(double dt);
         void takePipeAudio(std::vector<float> &pressure, std::vector<float> &volumeFlux);
         inline bool pipeFeedback() const { return m_pipe != nullptr && m_pipeFeedback; }
+        // pipe_physics 2 with a turbocharger: the runners fill the turbine housing (the collector
+        // volume, resized), which empties into the pipe through the turbine.
+        inline bool pipeTurbine() const { return pipeFeedback() && m_forcedInduction != nullptr; }
+        inline double getOutletFlowRate() const { return m_outletFlowRate; }
+        // Turbine flow capacity (pipe_physics 2 + turbo): a nozzle whose size adapts slowly, like a
+        // wastegate, so the mean housing-to-pipe pressure drop follows ATG's backpressure model.
+        inline double getTurbineFlowRate() const { return m_turbineK > 0 ? m_turbineK : m_outletFlowRate; }
+        void updateTurbine(double pressureDrop, double dt);
         // pipe_physics 2: net mass flow put into the pipe head in the last fluid step [kg/s]
         // (the linearisation point of the runner-to-pipe coupling).
         inline double getPipeLastInflow() const { return m_pipeLastInflow; }
@@ -116,6 +125,9 @@ class ExhaustSystem : public Part {
         double m_pipeLastQ = 0;
         bool m_pipeFeedback = false;
         double m_pipeLastInflow = 0;
+        double m_pipeTurbineVolume = 1.5e-3;
+        bool m_housingReady = false;
+        double m_turbineK = 0, m_turbineDp = 0;
         double m_pipeLp[7] = { 0 };      // source low-pass biquad: b0 b1 b2 a1 a2, state x1..
         double m_pipeLpState[4] = { 0 };
         double m_pipeLpRate = 0;

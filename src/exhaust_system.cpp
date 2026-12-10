@@ -2,6 +2,7 @@
 
 #include "../include/units.h"
 #include "../include/pipe_solver.h"
+#include "../include/forced_induction.h"
 
 #include <algorithm>
 #include <cmath>
@@ -74,6 +75,8 @@ void ExhaustSystem::initialize(const Parameters &params) {
         m_pipeCoolEta = params.pipeCoolEta;
         m_pipeSourceLowpass = params.pipeSourceLowpass;
         m_pipeFeedback = params.pipePhysics >= 2;
+        m_pipeTurbineVolume = params.pipeTurbineVolume;
+        m_housingReady = false;
     }
 }
 
@@ -119,6 +122,16 @@ void ExhaustSystem::pipeStep(double dt) {
     m_pipeLastQ = Q;
 }
 
+void ExhaustSystem::updateTurbine(double pressureDrop, double dt) {
+    if (m_turbineK <= 0) m_turbineK = m_outletFlowRate;
+    const double target = (m_forcedInduction != nullptr) ? std::max(0.0, m_forcedInduction->getBackpressure()) : 0.0;
+    const double a = dt / (0.05 + dt);                   // 50 ms mean of the drop
+    m_turbineDp += a * (pressureDrop - m_turbineDp);
+    const double err = (m_turbineDp - target) / std::max(target, units::pressure(5.0, units::kPa));
+    m_turbineK *= std::exp(std::max(-1.0, std::min(1.0, err)) * dt / 0.1);   // ~100 ms response
+    m_turbineK = std::max(0.2 * m_outletFlowRate, std::min(5.0 * m_outletFlowRate, m_turbineK));
+}
+
 void ExhaustSystem::takePipeAudio(std::vector<float> &pressure, std::vector<float> &volumeFlux) {
     pressure.swap(m_pipeAudioP);
     volumeFlux.swap(m_pipeAudioQ);
@@ -128,7 +141,13 @@ void ExhaustSystem::takePipeAudio(std::vector<float> &pressure, std::vector<floa
 
 void ExhaustSystem::process(double dt) {
     if (pipeFeedback()) {
-        // The pipe takes the gas out (the collector volume is not used).
+        // The pipe takes the gas out: from the runners directly, or (turbo) from the turbine
+        // housing, see PistonEngineSimulator::couplePipeRunners.
+        if (pipeTurbine() && !m_housingReady) {
+            m_system.initialize(units::pressure(1.0, units::atm), m_pipeTurbineVolume, units::celcius(25.0));
+            m_system.setGeometry(std::cbrt(m_pipeTurbineVolume), std::cbrt(m_pipeTurbineVolume), 1.0, 0.0);
+            m_housingReady = true;
+        }
         m_flow = 0;
         return;
     }
