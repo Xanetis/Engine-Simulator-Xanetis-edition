@@ -46,6 +46,12 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   with `GasSystem::flow` against a reservoir at that pressure. Numerically clean (independent of dx), but ATG's
   lumped runner volume + primary orifice low-passes the pulses: much duller sound than pipe_physics 1. Next: couple
   the exhaust valves straight to the pipe (bypass the lumped runner), later primaries as 1D pipes.
+  Turbo (pipe_physics 2 + forced_induction): runners -> turbine housing (pipe_turbine_volume) -> turbine nozzle ->
+  pipe, both stages implicit (`solveFlowsInto`); the nozzle adapts like a wastegate to ATG's backpressure; turbine
+  work taken out of the gas (eta 0.7). Mufflers/cats/resonators: `PipeSolver::Section` -> uniform segments joined
+  by junctions (characteristics + Bernoulli + Borda-Carnot/contraction loss; expansion chamber TL within 0.3 dB of
+  theory to ~1 kHz at 1.5 cm cells). exhaust_pipe maps muffler/cat/resonator to sections (pipe_muffler etc.).
+  Tests for PipeSolver: workspace tool pipetest (built against src/pipe_solver.cpp).
 - Exhaust sound: presets and included engines use ATG's recorded IRs via `exhaust_pipe(impulse_response: ...)`.
   The geometry-computed IR (`pipe_impulse_response`, default of `exhaust_pipe` when no IR is given) is experimental:
   its pulse attack (~1.4 ms) and ring (~6 ms) are far shorter than recorded open exhausts (~10 ms / 35-60 ms),

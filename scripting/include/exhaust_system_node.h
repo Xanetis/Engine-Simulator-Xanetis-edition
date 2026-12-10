@@ -50,6 +50,9 @@ namespace es_script {
             addInput("pipe_cool_eta", &m_parameters.pipeCoolEta);
             addInput("pipe_source_lowpass", &m_parameters.pipeSourceLowpass);
             addInput("pipe_turbine_volume", &m_parameters.pipeTurbineVolume);
+            addInput("pipe_muffler", &m_parameters.pipeMuffler);
+            addInput("pipe_cat", &m_parameters.pipeCat);
+            addInput("pipe_resonator", &m_parameters.pipeResonator);
             addInput("impulse_response", &m_impulseResponse, InputTarget::Type::Object);
             addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 

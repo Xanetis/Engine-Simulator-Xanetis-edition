@@ -69,6 +69,36 @@ void ExhaustSystem::initialize(const Parameters &params) {
         pp.dx = params.pipeDx;
         pp.roughness = params.pipeRoughness;
         pp.wallTemperature = params.pipeWallTemperature;
+        // Muffler, cat and resonator as pipe sections (uniform segments joined by junctions;
+        // validated: expansion chamber transmission loss within 0.3 dB of theory to ~1 kHz at
+        // 1.5 cm cells). Geometry from the 0..1 amounts, typical of road cars.
+        const double L = params.length;
+        if (params.pipeCat > 0) {
+            PipeSolver::Section s;
+            s.x0 = 0.25 * L; s.x1 = s.x0 + std::min(0.25, 0.15 * L);
+            s.areaRatio = 2.0;
+            s.linearResistance = 600.0 * params.pipeCat;
+            s.acousticDamping = 300.0 * params.pipeCat;
+            pp.sections.push_back(s);
+        }
+        if (params.pipeResonator > 0) {
+            PipeSolver::Section s;
+            const double len = std::min(0.3, 0.12 * L);
+            s.x0 = 0.55 * L - 0.5 * len; s.x1 = s.x0 + len;
+            s.areaRatio = 1.0 + 3.0 * params.pipeResonator;
+            s.acousticDamping = 500.0 * params.pipeResonator;
+            pp.sections.push_back(s);
+        }
+        if (params.pipeMuffler > 0) {
+            PipeSolver::Section s;
+            const double tail = std::min(0.3, 0.15 * L);
+            const double len = std::min(0.3 + 0.25 * params.pipeMuffler, 0.35 * L);
+            s.x1 = L - tail; s.x0 = s.x1 - len;
+            s.areaRatio = 1.0 + 8.0 * params.pipeMuffler;
+            s.acousticDamping = 1500.0 * params.pipeMuffler;
+            s.lossCoefficient = 1.0 * params.pipeMuffler;
+            pp.sections.push_back(s);
+        }
         m_pipe = new PipeSolver;
         m_pipe->initialize(pp);
         m_pipeCoolKnee = params.pipeCoolKnee;

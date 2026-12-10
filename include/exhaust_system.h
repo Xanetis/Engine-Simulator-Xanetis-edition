@@ -40,6 +40,9 @@ class ExhaustSystem : public Part {
             double pipeCoolEta = 0.31;          //     T -> knee + (T - knee) * eta
             double pipeSourceLowpass = 8000.0;  // [Hz] valve flow low-pass (engine step chatter)
             double pipeTurbineVolume = 1.5e-3;  // [m^3] turbine housing + manifold (pipe_physics 2 with a turbo)
+            double pipeMuffler = 0.0;           // 0..1: rear chamber (area ratio 1 + 8 m, packing, baffles)
+            double pipeCat = 0.0;               // 0..1: catalytic converter (monolith resistance)
+            double pipeResonator = 0.0;         // 0..1: mid-pipe chamber
         };
 
     public:
