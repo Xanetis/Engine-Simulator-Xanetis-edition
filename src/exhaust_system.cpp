@@ -108,6 +108,7 @@ void ExhaustSystem::initialize(const Parameters &params) {
         m_pipeTurbulence = params.pipeTurbulence;
         m_turbRng = 0x9E3779B97F4A7C15ull ^ (uint64_t)(params.length * 1e6);
         m_pipeTurbineVolume = params.pipeTurbineVolume;
+        m_pipeCollectorVolume = params.pipeCollectorVolume;
         m_housingReady = false;
     }
 }
@@ -206,9 +207,10 @@ void ExhaustSystem::process(double dt) {
     if (pipeFeedback()) {
         // The pipe takes the gas out: from the runners directly, or (turbo) from the turbine
         // housing, see PistonEngineSimulator::couplePipeRunners.
-        if (pipeTurbine() && !m_housingReady) {
-            m_system.initialize(units::pressure(1.0, units::atm), m_pipeTurbineVolume, units::celcius(25.0));
-            m_system.setGeometry(std::cbrt(m_pipeTurbineVolume), std::cbrt(m_pipeTurbineVolume), 1.0, 0.0);
+        if (pipeHousing() && !m_housingReady) {
+            const double v = pipeTurbine() ? m_pipeTurbineVolume : m_pipeCollectorVolume;
+            m_system.initialize(units::pressure(1.0, units::atm), v, units::celcius(25.0));
+            m_system.setGeometry(std::cbrt(v), std::cbrt(v), 1.0, 0.0);
             m_housingReady = true;
         }
         m_flow = 0;

@@ -582,6 +582,7 @@ private node _exhaust_system => __engine_sim__exhaust_system {
     input pipe_cat [float];
     input pipe_resonator [float];
     input pipe_turbulence [float];
+    input pipe_collector_volume [float];
     alias output __out [exhaust_system_channel];
 }
 
@@ -614,6 +615,7 @@ public node exhaust_system {
     input pipe_cat: 0.0;          // 0..1 catalytic converter
     input pipe_resonator: 0.0;    // 0..1 mid-pipe resonator chamber
     input pipe_turbulence: 0.45;  // valve-jet turbulence on overrun (closed throttle, falling rpm)
+    input pipe_collector_volume: 0.0;   // NA, pipe_physics 2: merge volume between runners and pipe
     alias output __out [_exhaust_system]:
         _exhaust_system(
             length: length,
@@ -639,7 +641,8 @@ public node exhaust_system {
             pipe_muffler: pipe_muffler,
             pipe_cat: pipe_cat,
             pipe_resonator: pipe_resonator,
-            pipe_turbulence: pipe_turbulence
+            pipe_turbulence: pipe_turbulence,
+            pipe_collector_volume: pipe_collector_volume
         );
 }
 

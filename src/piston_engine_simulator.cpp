@@ -469,8 +469,8 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
 
     FlowSource source[64];
     int ns = 0;
-    if (exhaust->pipeTurbine()) {
-        // Stage 1: runners -> turbine housing, against the housing's own compliance
+    if (exhaust->pipeHousing()) {
+        // Stage 1: runners -> housing (turbine housing, or an NA merge collector), against the housing's own compliance
         // (adiabatic: dp = gamma p / (rho V) dm). Done implicitly as well: the engine's explicit
         // flow into a small housing overshoots and rings (pressure spikes of ~170 bar seen).
         GasSystem *housing = exhaust->getSystem();
@@ -486,7 +486,9 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
                 else if (dn < 0) housing->loseN(-dn, housingEPerMol);
             });
         (void)housingMix;
-        source[ns++] = makeSource(housing, exhaust->getCollectorCrossSectionArea(), exhaust->getTurbineFlowRate());
+        // Turbine nozzle, or for an NA collector a free connection to the pipe.
+        const double kOut = exhaust->pipeTurbine() ? exhaust->getTurbineFlowRate() : 5.0 * exhaust->getOutletFlowRate();
+        source[ns++] = makeSource(housing, exhaust->getCollectorCrossSectionArea(), kOut);
     }
     else {
         for (int i = 0; i < n; ++i) source[ns++] = runners[i];

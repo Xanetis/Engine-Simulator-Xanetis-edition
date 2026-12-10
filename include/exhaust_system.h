@@ -45,6 +45,7 @@ class ExhaustSystem : public Part {
             double pipeCat = 0.0;               // 0..1: catalytic converter (monolith resistance)
             double pipeResonator = 0.0;         // 0..1: mid-pipe chamber
             double pipeTurbulence = 0.45;       // valve-jet turbulence on overrun: broadband flow fluctuation, x |mdot|
+            double pipeCollectorVolume = 0.0;   // [m^3] NA only: merge volume between the runners and the pipe (0 = none)
         };
 
     public:
@@ -86,6 +87,8 @@ class ExhaustSystem : public Part {
         // pipe_physics 2 with a turbocharger: the runners fill the turbine housing (the collector
         // volume, resized), which empties into the pipe through the turbine.
         inline bool pipeTurbine() const { return pipeFeedback() && m_forcedInduction != nullptr; }
+        // A housing between the runners and the pipe: the turbine housing, or (NA) a merge collector.
+        inline bool pipeHousing() const { return pipeTurbine() || (pipeFeedback() && m_pipeCollectorVolume > 0); }
         inline double getOutletFlowRate() const { return m_outletFlowRate; }
         // Turbine flow capacity (pipe_physics 2 + turbo): a fixed turbine nozzle plus a wastegate
         // that opens when the boost reaches its target.
@@ -133,6 +136,7 @@ class ExhaustSystem : public Part {
         bool m_pipeFeedback = false;
         double m_pipeLastInflow = 0;
         double m_pipeTurbineVolume = 1.5e-3;
+        double m_pipeCollectorVolume = 0.0;
         bool m_housingReady = false;
         double m_pipeTurbulence = 0.45;
         double m_turbScale = 0.0;
