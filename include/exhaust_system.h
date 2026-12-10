@@ -30,8 +30,8 @@ class ExhaustSystem : public Part {
 
             // Pipe gas dynamics (Xan & Claude): 0 = off (ATG model only), 1 = sound from a 1D
             // gas-dynamics pipe fed with the exhaust valve flow (engine unchanged), 2 = the pipe
-            // replaces the collector volume and the outlet: the runners flow into the pipe's
-            // head section and feel its pressure (waves act back on the engine).
+            // replaces the collector volume and the outlet: the runners flow straight into the
+            // pipe head and feel its pressure (waves act back on the engine).
             double pipePhysics = 0.0;
             double pipeDx = 0.015;              // [m] cell size
             double pipeRoughness = 0.045e-3;    // [m] wall roughness (steel)
@@ -39,7 +39,6 @@ class ExhaustSystem : public Part {
             double pipeCoolKnee = 600.0;        // [K] valve gas above this is cooled (port heat loss)
             double pipeCoolEta = 0.31;          //     T -> knee + (T - knee) * eta
             double pipeSourceLowpass = 8000.0;  // [Hz] valve flow low-pass (engine step chatter)
-            double pipeCollectorLength = 0.15;  // [m] head section the runners flow into (pipe_physics 2)
         };
 
     public:
@@ -76,9 +75,10 @@ class ExhaustSystem : public Part {
         void pipeStep(double dt);
         void takePipeAudio(std::vector<float> &pressure, std::vector<float> &volumeFlux);
         inline bool pipeFeedback() const { return m_pipe != nullptr && m_pipeFeedback; }
-        // pipe_physics 2: after the cylinders flowed into the collector (mirroring the pipe
-        // head), hand the net gas over to the pipe.
-        void pipeCollectFeedback();
+        // pipe_physics 2: net mass flow put into the pipe head in the last fluid step [kg/s]
+        // (the linearisation point of the runner-to-pipe coupling).
+        inline double getPipeLastInflow() const { return m_pipeLastInflow; }
+        inline void setPipeLastInflow(double mdot) { m_pipeLastInflow = mdot; }
 
         // Absolute pressure the exhaust flows out against (1 atm, more with a turbine).
         inline double getOutletPressure() const { return m_outletPressure; }
@@ -115,8 +115,7 @@ class ExhaustSystem : public Part {
         double m_pipeDm = 0, m_pipeDmT = 0, m_pipeDmPos = 0, m_pipeLastT = 293.15;
         double m_pipeLastQ = 0;
         bool m_pipeFeedback = false;
-        int m_pipeHeadCells = 10;
-        double m_collN0 = 0, m_collE0 = 0, m_collT0 = 293.15;
+        double m_pipeLastInflow = 0;
         double m_pipeLp[7] = { 0 };      // source low-pass biquad: b0 b1 b2 a1 a2, state x1..
         double m_pipeLpState[4] = { 0 };
         double m_pipeLpRate = 0;

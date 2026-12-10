@@ -298,7 +298,9 @@ void CombustionChamber::flow(double dt) {
     flowParams.direction_y = 0.0;
     flowParams.system_0 = &m_exhaustRunnerAndPrimary;
     flowParams.system_1 = exhaust->getSystem();
-    GasSystem::flow(flowParams);
+    // pipe_physics 2 (Xan & Claude): the runner flows into the pipe instead, solved for all
+    // cylinders of this exhaust together in PistonEngineSimulator::simulateStep_.
+    if (!exhaust->pipeFeedback()) GasSystem::flow(flowParams);
 
     m_intakeRunnerAndManifold.updateVelocity(dt, intake->getVelocityDecay());
     m_system.updateVelocity(dt, 0.5);

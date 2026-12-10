@@ -40,9 +40,12 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   fluid step (`PistonEngineSimulator::simulateStep_`) feeds a 1D pipe (one pipe step per fluid step at dx 1.5 cm);
   the engine is unchanged (no pressure feedback yet). The pipe sound (pressure at 1 m, free field) is collected at
   the fluid rate; for now only the harness uses it (`ESPIPEWAV`, resampled to 44.1 kHz). Default 0 = bit-identical.
-  `pipe_physics: 2` (pressure feedback: the collector mirrors the pipe head) is EXPERIMENTAL and not usable yet: the
-  sound depends on `pipe_collector_length` (a coupling artefact, not physics). To be replaced by an implicit
-  runner-to-pipe coupling (orifice flow solved against the pipe-end characteristic).
+  `pipe_physics: 2` (pressure feedback): the runners flow straight into the pipe head; the flow of all runners of an
+  exhaust is solved together against the pipe-end response p = p0 + (c/A)(mdot - mdot_prev) (bracketed Illinois:
+  the orifice law is a square root near equal pressures, Newton did not converge and the loop blew up), then moved
+  with `GasSystem::flow` against a reservoir at that pressure. Numerically clean (independent of dx), but ATG's
+  lumped runner volume + primary orifice low-passes the pulses: much duller sound than pipe_physics 1. Next: couple
+  the exhaust valves straight to the pipe (bypass the lumped runner), later primaries as 1D pipes.
 - Exhaust sound: presets and included engines use ATG's recorded IRs via `exhaust_pipe(impulse_response: ...)`.
   The geometry-computed IR (`pipe_impulse_response`, default of `exhaust_pipe` when no IR is given) is experimental:
   its pulse attack (~1.4 ms) and ring (~6 ms) are far shorter than recorded open exhausts (~10 ms / 35-60 ms),

@@ -59,6 +59,8 @@ class PipeSolver {
         // Volume-average pressure and temperature of the first `cells` cells (head section).
         void headAverage(int cells, double &pressure, double &temperature) const;
         double getArea() const { return m_area; }
+        double getGamma() const { return m_gamma; }
+        double getGasConstant() const { return m_R; }
         // Gas taken out at the head (mdotIn < 0) comes from this many cells, by mass
         // (pipe_physics 2: the collector mirrors a head section, not a single cell).
         void setExtractionCells(int cells) { m_extractCells = cells; }

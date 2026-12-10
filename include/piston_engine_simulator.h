@@ -48,6 +48,10 @@ class PistonEngineSimulator : public Simulator {
     protected:
         virtual void writeToSynthesizer() override;
 
+        // pipe_physics 2 (Xan & Claude): flow from every runner of this exhaust into the pipe
+        // head, solved together against the pipe-end response p = p0 + (c/A)(mdot - mdot_prev).
+        void couplePipeRunners(ExhaustSystem *exhaust, double dt);
+
     protected:
         DelayFilter *m_delayFilters;
 

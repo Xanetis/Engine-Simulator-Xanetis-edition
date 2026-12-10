@@ -74,14 +74,6 @@ void ExhaustSystem::initialize(const Parameters &params) {
         m_pipeCoolEta = params.pipeCoolEta;
         m_pipeSourceLowpass = params.pipeSourceLowpass;
         m_pipeFeedback = params.pipePhysics >= 2;
-        if (m_pipeFeedback) {
-            // The collector becomes the pipe's head section: same area, short length.
-            m_pipeHeadCells = std::max(1, (int)std::lround(params.pipeCollectorLength / m_pipe->getCellSize()));
-            const double length = m_pipeHeadCells * m_pipe->getCellSize();
-            m_system.initialize(units::pressure(1.0, units::atm), m_pipe->getArea() * length, units::celcius(25.0));
-            m_system.setGeometry(length, std::sqrt(m_pipe->getArea()), 1.0, 0.0);
-            m_pipe->setExtractionCells(m_pipeHeadCells);
-        }
     }
 }
 
@@ -110,8 +102,11 @@ void ExhaustSystem::pipeStep(double dt) {
     }
     const double x = m_pipeDm * rate;
     double *s = m_pipeLpState;
-    const double mdot = m_pipeLp[0] * x + m_pipeLp[1] * s[0] + m_pipeLp[2] * s[1] - m_pipeLp[3] * s[2] - m_pipeLp[4] * s[3];
+    double mdot = m_pipeLp[0] * x + m_pipeLp[1] * s[0] + m_pipeLp[2] * s[1] - m_pipeLp[3] * s[2] - m_pipeLp[4] * s[3];
     s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = mdot;
+    // With feedback the injected flow must be exactly what left the runners this step
+    // (the coupling is solved for it), so no filter there.
+    if (m_pipeFeedback) mdot = x;
 
     const double T = (m_pipeDmPos > 0) ? m_pipeDmT / m_pipeDmPos : m_pipeLastT;
     m_pipeLastT = T;
@@ -124,19 +119,6 @@ void ExhaustSystem::pipeStep(double dt) {
     m_pipeLastQ = Q;
 }
 
-void ExhaustSystem::pipeCollectFeedback() {
-    const double dn = m_system.n() - m_collN0;
-    const double dE = m_system.kineticEnergy() - m_collE0;
-    double T = m_collT0;
-    if (dn > 1e-12 && m_collN0 > 0) {
-        // Engine-sim moves internal energy per mole of the source: dE / dn gives the
-        // temperature of the gas that came in (same per-mole heat capacity as the collector).
-        const double perMolPerK = m_collE0 / (m_collN0 * m_collT0);
-        T = std::max(200.0, std::min(4000.0, dE / (dn * perMolPerK)));
-    }
-    pipeInject(dn * units::AirMolecularMass, T);
-}
-
 void ExhaustSystem::takePipeAudio(std::vector<float> &pressure, std::vector<float> &volumeFlux) {
     pressure.swap(m_pipeAudioP);
     volumeFlux.swap(m_pipeAudioQ);
@@ -146,17 +128,7 @@ void ExhaustSystem::takePipeAudio(std::vector<float> &pressure, std::vector<floa
 
 void ExhaustSystem::process(double dt) {
     if (pipeFeedback()) {
-        // Mirror the pipe head: the runners flow against the pipe's pressure this step.
-        double p, T;
-        m_pipe->headAverage(m_pipeHeadCells, p, T);
-        GasSystem::Mix exhaustMix;
-        exhaustMix.p_fuel = 0;
-        exhaustMix.p_inert = 1.0;
-        exhaustMix.p_o2 = 0.0;
-        m_system.reset(p, T, exhaustMix);
-        m_collN0 = m_system.n();
-        m_collE0 = m_system.kineticEnergy();
-        m_collT0 = T;
+        // The pipe takes the gas out (the collector volume is not used).
         m_flow = 0;
         return;
     }
