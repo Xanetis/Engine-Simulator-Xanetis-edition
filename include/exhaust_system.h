@@ -6,6 +6,7 @@
 #include "gas_system.h"
 #include "impulse_response.h"
 
+#include <cstdint>
 #include <vector>
 
 class ForcedInduction;
@@ -43,6 +44,7 @@ class ExhaustSystem : public Part {
             double pipeMuffler = 0.0;           // 0..1: rear chamber (area ratio 1 + 8 m, packing, baffles)
             double pipeCat = 0.0;               // 0..1: catalytic converter (monolith resistance)
             double pipeResonator = 0.0;         // 0..1: mid-pipe chamber
+            double pipeTurbulence = 0.0;        // valve-jet turbulence: broadband flow fluctuation, x |mdot|
         };
 
     public:
@@ -83,9 +85,9 @@ class ExhaustSystem : public Part {
         // volume, resized), which empties into the pipe through the turbine.
         inline bool pipeTurbine() const { return pipeFeedback() && m_forcedInduction != nullptr; }
         inline double getOutletFlowRate() const { return m_outletFlowRate; }
-        // Turbine flow capacity (pipe_physics 2 + turbo): a nozzle whose size adapts slowly, like a
-        // wastegate, so the mean housing-to-pipe pressure drop follows ATG's backpressure model.
-        inline double getTurbineFlowRate() const { return m_turbineK > 0 ? m_turbineK : m_outletFlowRate; }
+        // Turbine flow capacity (pipe_physics 2 + turbo): a fixed turbine nozzle plus a wastegate
+        // that opens when the boost reaches its target.
+        inline double getTurbineFlowRate() const { return m_turbineK > 0 ? m_turbineK : 0.2 * m_outletFlowRate; }
         void updateTurbine(double pressureDrop, double dt);
         // pipe_physics 2: net mass flow put into the pipe head in the last fluid step [kg/s]
         // (the linearisation point of the runner-to-pipe coupling).
@@ -130,6 +132,9 @@ class ExhaustSystem : public Part {
         double m_pipeLastInflow = 0;
         double m_pipeTurbineVolume = 1.5e-3;
         bool m_housingReady = false;
+        double m_pipeTurbulence = 0.0;
+        uint64_t m_turbRng = 0x9E3779B97F4A7C15ull;
+        double m_turbHpX = 0, m_turbHpY = 0, m_turbLpY = 0;
         double m_turbineK = 0, m_turbineDp = 0;
         double m_pipeLp[7] = { 0 };      // source low-pass biquad: b0 b1 b2 a1 a2, state x1..
         double m_pipeLpState[4] = { 0 };

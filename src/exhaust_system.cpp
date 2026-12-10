@@ -105,6 +105,8 @@ void ExhaustSystem::initialize(const Parameters &params) {
         m_pipeCoolEta = params.pipeCoolEta;
         m_pipeSourceLowpass = params.pipeSourceLowpass;
         m_pipeFeedback = params.pipePhysics >= 2;
+        m_pipeTurbulence = params.pipeTurbulence;
+        m_turbRng = 0x9E3779B97F4A7C15ull ^ (uint64_t)(params.length * 1e6);
         m_pipeTurbineVolume = params.pipeTurbineVolume;
         m_housingReady = false;
     }
@@ -141,6 +143,27 @@ void ExhaustSystem::pipeStep(double dt) {
     // (the coupling is solved for it), so no filter there.
     if (m_pipeFeedback) mdot = x;
 
+    if (m_pipeTurbulence > 0 && mdot != 0) {
+        // Turbulence of the jet through the valve gap / runner: a zero-mean broadband
+        // fluctuation (300 Hz .. 6 kHz) proportional to the flow, so the mean flow is kept.
+        // Deterministic generator: renders stay repeatable. Real exhausts never repeat a cycle
+        // exactly; without this the harmonics stood ~50 dB above the floor on overrun (a whine).
+        double g = 0;
+        for (int k = 0; k < 4; ++k) {                      // ~Gaussian from 4 uniforms
+            m_turbRng ^= m_turbRng << 13; m_turbRng ^= m_turbRng >> 7; m_turbRng ^= m_turbRng << 17;
+            g += (double)(m_turbRng >> 11) * (1.0 / 9007199254740992.0) - 0.5;
+        }
+        g *= std::sqrt(3.0);                               // unit variance
+        const double aHp = 1.0 / (1.0 + 2 * constants::pi * 300.0 * dt);
+        const double hp = aHp * (m_turbHpY + g - m_turbHpX);
+        m_turbHpX = g; m_turbHpY = hp;
+        const double aLp = 1 - std::exp(-2 * constants::pi * 6000.0 * dt);
+        m_turbLpY += aLp * (hp - m_turbLpY);
+        const double norm = std::sqrt(0.5 * rate / (6000.0 - 300.0));   // back to ~unit rms
+        const double n = std::max(-3.0, std::min(3.0, m_turbLpY * norm));
+        mdot += m_pipeTurbulence * std::abs(mdot) * n;
+    }
+
     const double T = (m_pipeDmPos > 0) ? m_pipeDmT / m_pipeDmPos : m_pipeLastT;
     m_pipeLastT = T;
     m_pipeDm = m_pipeDmT = m_pipeDmPos = 0;
@@ -153,13 +176,21 @@ void ExhaustSystem::pipeStep(double dt) {
 }
 
 void ExhaustSystem::updateTurbine(double pressureDrop, double dt) {
-    if (m_turbineK <= 0) m_turbineK = m_outletFlowRate;
-    const double target = (m_forcedInduction != nullptr) ? std::max(0.0, m_forcedInduction->getBackpressure()) : 0.0;
-    const double a = dt / (0.05 + dt);                   // 50 ms mean of the drop
-    m_turbineDp += a * (pressureDrop - m_turbineDp);
-    const double err = (m_turbineDp - target) / std::max(target, units::pressure(5.0, units::kPa));
-    m_turbineK *= std::exp(std::max(-1.0, std::min(1.0, err)) * dt / 0.1);   // ~100 ms response
-    m_turbineK = std::max(0.2 * m_outletFlowRate, std::min(5.0 * m_outletFlowRate, m_turbineK));
+    // Turbine nozzle of fixed capacity plus a wastegate that only opens once the boost reaches
+    // its target (a spring keeps it shut below that). (A first version adapted the nozzle to
+    // ATG's backpressure model: with no boost on overrun it opened up fully and the exhaust got
+    // louder than at full throttle; real turbo cars go quieter.)
+    (void)pressureDrop;
+    const double kTurbine = 0.2 * m_outletFlowRate;
+    double open = 0;
+    if (m_forcedInduction != nullptr) {
+        const double target = m_forcedInduction->getTargetBoost();
+        if (target > units::pressure(5.0, units::kPa)) {
+            open = std::max(0.0, std::min(1.0, (m_forcedInduction->getBoost() - 0.9 * target) / (0.1 * target)));
+        }
+    }
+    m_turbineDp += (dt / (0.1 + dt)) * (open - m_turbineDp);   // wastegate opening, ~100 ms
+    m_turbineK = kTurbine * (1 + 1.5 * m_turbineDp);
 }
 
 void ExhaustSystem::takePipeAudio(std::vector<float> &pressure, std::vector<float> &volumeFlux) {

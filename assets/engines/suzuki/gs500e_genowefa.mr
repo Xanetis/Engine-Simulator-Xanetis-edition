@@ -30,7 +30,7 @@ private node wires {
 private node gs_ignition {
     input wires;
     input timing_curve;
-    input rev_limit: 10800 * units.rpm;
+    input rev_limit: 11500 * units.rpm;   // [est] red zone from 11 000 (Dominik), pulled to 10-10.5k in real life
     alias output __out:
         ignition_module(
             timing_curve: timing_curve,
@@ -155,7 +155,7 @@ public node suzuki_gs500e {
         name: "Suzuki GS500E Genowefa [I2]",
         starter_torque: 30 * units.lb_ft,
         starter_speed: 400 * units.rpm,
-        redline: 10500 * units.rpm,
+        redline: 11000 * units.rpm,
         throttle_gamma: 2.0,
         fuel: fuel(
             max_burning_efficiency: 0.80, // calibration, see header
@@ -337,7 +337,7 @@ public node suzuki_gs500e {
         gs_ignition(
             wires: wires,
             timing_curve: timing_curve,
-            rev_limit: 10800 * units.rpm
+            rev_limit: 11500 * units.rpm
         )
     )
 }

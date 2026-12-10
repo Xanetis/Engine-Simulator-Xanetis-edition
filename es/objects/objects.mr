@@ -581,6 +581,7 @@ private node _exhaust_system => __engine_sim__exhaust_system {
     input pipe_muffler [float];
     input pipe_cat [float];
     input pipe_resonator [float];
+    input pipe_turbulence [float];
     alias output __out [exhaust_system_channel];
 }
 
@@ -612,6 +613,7 @@ public node exhaust_system {
     input pipe_muffler: 0.0;      // 0..1 rear muffler chamber in the physical pipe
     input pipe_cat: 0.0;          // 0..1 catalytic converter
     input pipe_resonator: 0.0;    // 0..1 mid-pipe resonator chamber
+    input pipe_turbulence: 0.0;   // valve-jet turbulence (broadband flow fluctuation)
     alias output __out [_exhaust_system]:
         _exhaust_system(
             length: length,
@@ -636,7 +638,8 @@ public node exhaust_system {
             pipe_turbine_volume: pipe_turbine_volume,
             pipe_muffler: pipe_muffler,
             pipe_cat: pipe_cat,
-            pipe_resonator: pipe_resonator
+            pipe_resonator: pipe_resonator,
+            pipe_turbulence: pipe_turbulence
         );
 }
 
@@ -788,6 +791,7 @@ public node exhaust_pipe {
     input physics: 0.0;    // 1 = sound from the 1D gas-dynamics pipe, 2 = + waves act on the engine (Xan & Claude)
     input physics_dx: 0.015 * units.m;
     input physics_source_lowpass: 8000.0;
+    input physics_turbulence: 0.0;
     input physics_turbine_volume: 1.5 * units.L;   // with forced_induction: turbine housing + manifold
     // Sound colouring: by default computed from the geometry above (experimental);
     // pass a recorded one instead, e.g. impulse_response: ir_lib.minimal_muffling_01
@@ -832,7 +836,8 @@ public node exhaust_pipe {
             pipe_turbine_volume: physics_turbine_volume,
             pipe_muffler: muffler,
             pipe_cat: cat,
-            pipe_resonator: resonator
+            pipe_resonator: resonator,
+            pipe_turbulence: physics_turbulence
         );
 }
 
