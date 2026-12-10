@@ -62,6 +62,7 @@ add_library(engine-sim STATIC
     src/engine.cpp
     src/exhaust_ir_generator.cpp
     src/exhaust_system.cpp
+    src/pipe_solver.cpp
     src/feedback_comb_filter.cpp
     src/filter.cpp
     src/forced_induction.cpp
@@ -110,6 +111,7 @@ add_library(engine-sim STATIC
     include/afterfire.h
     include/exhaust_ir_generator.h
     include/exhaust_system.h
+    include/pipe_solver.h
     include/feedback_comb_filter.h
     include/filter.h
     include/forced_induction.h

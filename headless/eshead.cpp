@@ -28,6 +28,9 @@
 // Stems: ESENGVOL=0 renders the turbo layer alone, ESTURBOVOL=0 the engine alone.
 // Environment: ESTRACE=1 per-frame trace, ESVOL=x synth volume, ESDBG=1 chamber debug.
 // ESSIMFREQ=<Hz> overrides the engine's simulation_frequency (physics steps per second).
+// ESPIPEWAV=<path prefix> collects the sound of exhausts with pipe_physics (pressure at 1 m,
+// free field) at the fluid rate, resamples it to 44.1 kHz and writes <prefix>.wav and
+// <prefix>.f32 (columns p_rad_1m, 0, 0, 0, Q_out: the pipesolve layout, for listener.py).
 // ESFLOWDUMP=<path prefix> records the exhaust source of every physics step for an offline
 // pipe solver: <prefix>.bin (float32 rows) and <prefix>.json (layout, geometry, field names).
 // Note: ATG's exhaust delay filters assume 10 kHz, so with ESSIMFREQ the rendered audio has
@@ -37,8 +40,10 @@
 
 #include "../include/piston_engine_simulator.h"
 #include "../include/units.h"
+#include "../include/pipe_solver.h"
 #include "../scripting/include/compiler.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -105,6 +110,29 @@ namespace {
     // One float32 row per physics step:
     //   global: t [s], rpm, throttle setting [0..1], manifold pressure [Pa]
     //   per cylinder (FieldsPerCylinder): see cylinderFields below.
+    // Windowed-sinc resampler (Blackman, 48 input samples each side, cutoff 0.45 fout).
+    std::vector<float> resampleSinc(const std::vector<float> &in, double fin, double fout) {
+        const int L = 48;
+        const double fc = 0.45 * fout / fin;   // cycles per input sample
+        const size_t nOut = (size_t)(in.size() * fout / fin);
+        std::vector<float> out(nOut);
+        for (size_t n = 0; n < nOut; ++n) {
+            const double x = n * fin / fout;
+            const long long i0 = (long long)std::floor(x);
+            double acc = 0;
+            for (long long k = i0 - L + 1; k <= i0 + L; ++k) {
+                if (k < 0 || k >= (long long)in.size()) continue;
+                const double u = x - k;
+                const double sinc = (std::abs(u) < 1e-12) ? 1.0 : std::sin(3.14159265358979 * 2 * fc * u) / (3.14159265358979 * 2 * fc * u);
+                const double wpos = 0.5 + u / (2.0 * L);   // 0..1 across the window
+                const double win = 0.42 - 0.5 * std::cos(2 * 3.14159265358979 * wpos) + 0.08 * std::cos(4 * 3.14159265358979 * wpos);
+                acc += in[(size_t)k] * 2 * fc * sinc * win;
+            }
+            out[n] = (float)acc;
+        }
+        return out;
+    }
+
     struct FlowDump {
         static constexpr int GlobalFields = 4;
         static constexpr int FieldsPerCylinder = 10;
@@ -203,6 +231,8 @@ namespace {
         double throttleRC = 0.0; // 0 = app behaviour (half-step per frame)
         std::vector<int16_t> audio;
         bool recordAudio = false;
+        bool pipeTap = false;
+        std::vector<float> pipeP, pipeQ;   // pipe sound at the fluid rate (summed over exhausts)
         double t = 0;
         bool log = true;
     };
@@ -224,6 +254,19 @@ namespace {
         }
         c.sim->endFrame();
         c.sim->renderAudioIfReady();
+
+        if (c.pipeTap) {
+            std::vector<float> p, q, sumP, sumQ;
+            for (int i = 0; i < c.engine->getExhaustSystemCount(); ++i) {
+                ExhaustSystem *ex = c.engine->getExhaustSystem(i);
+                if (!ex->hasPipe()) continue;
+                ex->takePipeAudio(p, q);
+                if (sumP.empty()) { sumP = p; sumQ = q; }
+                else for (size_t k = 0; k < std::min(p.size(), sumP.size()); ++k) { sumP[k] += p[k]; sumQ[k] += q[k]; }
+            }
+            c.pipeP.insert(c.pipeP.end(), sumP.begin(), sumP.end());
+            c.pipeQ.insert(c.pipeQ.end(), sumQ.begin(), sumQ.end());
+        }
 
         int16_t buf[4096];
         const int n = c.sim->readAudioOutput(4096, buf);
@@ -366,6 +409,7 @@ int main(int argc, char **argv) {
     c.engine = engine;
     if (argc > 3) c.recordAudio = true;
 
+    c.pipeTap = std::getenv("ESPIPEWAV") != nullptr;
     FlowDump flowDump;
     if (std::getenv("ESFLOWDUMP")) {
         if (!flowDump.open(std::getenv("ESFLOWDUMP"), engine, simFrequency)) {
@@ -447,6 +491,37 @@ int main(int argc, char **argv) {
             std::printf("unknown command: %s\n", cmd.c_str());
         }
         std::fflush(stdout);
+    }
+
+    if (c.pipeTap && !c.pipeP.empty()) {
+        const double fin = sim.getFluidSimulationFrequency();
+        const std::vector<float> p = resampleSinc(c.pipeP, fin, 44100.0);
+        const std::vector<float> q = resampleSinc(c.pipeQ, fin, 44100.0);
+        const std::string prefix = std::getenv("ESPIPEWAV");
+        {
+            std::ofstream f(prefix + ".f32", std::ios::binary);
+            for (size_t i = 0; i < p.size(); ++i) {
+                const float v[5] = { p[i], 0, 0, 0, q[i] };
+                f.write(reinterpret_cast<const char *>(v), sizeof(v));
+            }
+        }
+        std::vector<float> a(p.size());
+        for (size_t i = 0; i < p.size(); ++i) a[i] = std::abs(p[i]);
+        std::vector<float> sorted = a;
+        std::nth_element(sorted.begin(), sorted.begin() + (size_t)(0.999 * (sorted.size() - 1)), sorted.end());
+        const double ref = std::max(1e-9f, sorted[(size_t)(0.999 * (sorted.size() - 1))]);
+        std::vector<int16_t> pcm(p.size());
+        for (size_t i = 0; i < p.size(); ++i) pcm[i] = (int16_t)std::lround(std::tanh(p[i] * 0.7 / ref) * 0.95 * 32767);
+        writeWav(prefix + ".wav", pcm);
+        long long steps = 0; int cells = 0;
+        for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
+            if (engine->getExhaustSystem(i)->hasPipe()) {
+                steps += engine->getExhaustSystem(i)->getPipe()->getStepCount();
+                cells = engine->getExhaustSystem(i)->getPipe()->getCellCount();
+            }
+        }
+        std::printf("pipe sound: %s.wav (%.1f s, fluid rate %.0f Hz, %lld pipe steps, %d cells, peak/rms ref %.2f Pa)\n",
+            prefix.c_str(), p.size() / 44100.0, fin, steps, cells, ref);
     }
 
     if (c.recordAudio) {

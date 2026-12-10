@@ -72,6 +72,7 @@ class PistonEngineSimulator : public Simulator {
         bool m_afterfireEnabled = false;
 
         int m_fluidSimulationSteps;
+        int m_pipeCount = 0;   // exhaust systems with pipe gas dynamics (Xan & Claude)
 };
 
 #endif /* ATG_ENGINE_SIM_PISTON_ENGINE_SIMULATOR_H */

@@ -570,6 +570,13 @@ private node _exhaust_system => __engine_sim__exhaust_system {
     input rasp [float];
     input afterfire [float];
     input dry_mix [float];
+    input pipe_physics [float];
+    input pipe_dx [float];
+    input pipe_roughness [float];
+    input pipe_wall_temperature [float];
+    input pipe_cool_knee [float];
+    input pipe_cool_eta [float];
+    input pipe_source_lowpass [float];
     alias output __out [exhaust_system_channel];
 }
 
@@ -587,6 +594,15 @@ public node exhaust_system {
     input rasp: 0.0;   // shock steepening of loud pulses, 0..1 (Xan & Claude)
     input afterfire: 0.0;  // overrun pops / crackles, 0..1 (Xan & Claude)
     input dry_mix: 0.0;    // raw exhaust signal next to the IR, 0..1 (Xan & Claude)
+    // Pipe gas dynamics (Xan & Claude): 0 = off, 1 = sound from a 1D gas-dynamics pipe
+    // (length, diameter from collector_cross_section_area) fed with the valve flow.
+    input pipe_physics: 0.0;
+    input pipe_dx: 0.015 * units.m;
+    input pipe_roughness: 0.045 * units.mm;
+    input pipe_wall_temperature: 450.0;     // [K]
+    input pipe_cool_knee: 600.0;            // [K] valve gas above this is cooled (port heat loss)
+    input pipe_cool_eta: 0.31;
+    input pipe_source_lowpass: 8000.0;      // [Hz] valve flow low-pass (engine step chatter)
     alias output __out [_exhaust_system]:
         _exhaust_system(
             length: length,
@@ -600,7 +616,14 @@ public node exhaust_system {
             forced_induction: forced_induction,
             rasp: rasp,
             afterfire: afterfire,
-            dry_mix: dry_mix
+            dry_mix: dry_mix,
+            pipe_physics: pipe_physics,
+            pipe_dx: pipe_dx,
+            pipe_roughness: pipe_roughness,
+            pipe_wall_temperature: pipe_wall_temperature,
+            pipe_cool_knee: pipe_cool_knee,
+            pipe_cool_eta: pipe_cool_eta,
+            pipe_source_lowpass: pipe_source_lowpass
         );
 }
 
@@ -749,6 +772,9 @@ public node exhaust_pipe {
     input rasp: 0.0;
     input afterfire: 0.0;
     input dry_mix: 0.03;   // a little raw signal keeps the pipe from sounding hollow
+    input physics: 0.0;    // 1 = sound from the 1D gas-dynamics pipe (Xan & Claude)
+    input physics_dx: 0.015 * units.m;
+    input physics_source_lowpass: 8000.0;
     // Sound colouring: by default computed from the geometry above (experimental);
     // pass a recorded one instead, e.g. impulse_response: ir_lib.minimal_muffling_01
     // (then usually dry_mix: 0.0).
@@ -785,7 +811,10 @@ public node exhaust_pipe {
             forced_induction: forced_induction,
             rasp: rasp,
             afterfire: afterfire,
-            dry_mix: dry_mix
+            dry_mix: dry_mix,
+            pipe_physics: physics,
+            pipe_dx: physics_dx,
+            pipe_source_lowpass: physics_source_lowpass
         );
 }
 

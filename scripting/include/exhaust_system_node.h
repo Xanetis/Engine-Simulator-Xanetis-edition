@@ -42,6 +42,13 @@ namespace es_script {
             addInput("rasp", &m_parameters.rasp);
             addInput("afterfire", &m_parameters.afterfire);
             addInput("dry_mix", &m_parameters.dryMix);
+            addInput("pipe_physics", &m_parameters.pipePhysics);
+            addInput("pipe_dx", &m_parameters.pipeDx);
+            addInput("pipe_roughness", &m_parameters.pipeRoughness);
+            addInput("pipe_wall_temperature", &m_parameters.pipeWallTemperature);
+            addInput("pipe_cool_knee", &m_parameters.pipeCoolKnee);
+            addInput("pipe_cool_eta", &m_parameters.pipeCoolEta);
+            addInput("pipe_source_lowpass", &m_parameters.pipeSourceLowpass);
             addInput("impulse_response", &m_impulseResponse, InputTarget::Type::Object);
             addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 

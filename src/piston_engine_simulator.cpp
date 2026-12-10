@@ -234,8 +234,10 @@ void PistonEngineSimulator::placeAndInitialize() {
     // Overrun pops/crackles (Xan & Claude), only if some exhaust asks for them.
     m_afterfire.initialize(m_engine->getCylinderCount());
     m_afterfireEnabled = false;
+    m_pipeCount = 0;
     for (int i = 0; i < m_engine->getExhaustSystemCount(); ++i) {
         if (m_engine->getExhaustSystem(i)->getAfterfire() > 0) m_afterfireEnabled = true;
+        if (m_engine->getExhaustSystem(i)->hasPipe()) ++m_pipeCount;
     }
 }
 
@@ -324,6 +326,24 @@ void PistonEngineSimulator::simulateStep_() {
 
         for (int j = 0; j < cylinderCount; ++j) {
             m_engine->getChamber(j)->flow(fluidTimestep);
+        }
+
+        // Pipe gas dynamics (Xan & Claude): feed each pipe with the gas that went through
+        // its cylinders' exhaust valves during this fluid step, then advance it.
+        if (m_pipeCount > 0) {
+            for (int j = 0; j < cylinderCount; ++j) {
+                CombustionChamber *chamber = m_engine->getChamber(j);
+                ExhaustSystem *exhaust =
+                    chamber->getCylinderHead()->getExhaustSystem(chamber->getPiston()->getCylinderIndex());
+                if (!exhaust->hasPipe()) continue;
+                const double dn = chamber->getLastIterationExhaustFlow();
+                const GasSystem &src = (dn >= 0) ? chamber->m_system : chamber->m_exhaustRunnerAndPrimary;
+                const double molarMass = (src.n() > 0) ? src.mass() / src.n() : 0.029;
+                exhaust->pipeInject(dn * molarMass, src.temperature());
+            }
+            for (int j = 0; j < exhaustSystemCount; ++j) {
+                m_engine->getExhaustSystem(j)->pipeStep(fluidTimestep);
+            }
         }
     }
 

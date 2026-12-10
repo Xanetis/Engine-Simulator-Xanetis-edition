@@ -35,6 +35,11 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
 - Afterfire uses a fixed-seed RNG: renders are repeatable. Keep it deterministic.
 - `Simulator::startFixedFrame(dt)` is what makes the harness deterministic; the app uses `startFrame`.
 - Script floats arrive as `double` through `addInput`; never bind them to `float` members (stage in a double).
+- Pipe gas dynamics (`include/pipe_solver.h`, `src/pipe_solver.cpp`; prototype and tests in the private workspace
+  tool pipesolve): `exhaust_system(pipe_physics: 1)` / `exhaust_pipe(physics: 1)`. The exhaust valve flow of each
+  fluid step (`PistonEngineSimulator::simulateStep_`) feeds a 1D pipe (one pipe step per fluid step at dx 1.5 cm);
+  the engine is unchanged (no pressure feedback yet). The pipe sound (pressure at 1 m, free field) is collected at
+  the fluid rate; for now only the harness uses it (`ESPIPEWAV`, resampled to 44.1 kHz). Default 0 = bit-identical.
 - Exhaust sound: presets and included engines use ATG's recorded IRs via `exhaust_pipe(impulse_response: ...)`.
   The geometry-computed IR (`pipe_impulse_response`, default of `exhaust_pipe` when no IR is given) is experimental:
   its pulse attack (~1.4 ms) and ring (~6 ms) are far shorter than recorded open exhausts (~10 ms / 35-60 ms),

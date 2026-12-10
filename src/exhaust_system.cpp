@@ -1,6 +1,10 @@
 #include "../include/exhaust_system.h"
 
 #include "../include/units.h"
+#include "../include/pipe_solver.h"
+
+#include <algorithm>
+#include <cmath>
 
 ExhaustSystem::ExhaustSystem() {
     m_primaryFlowRate = 0;
@@ -16,7 +20,7 @@ ExhaustSystem::ExhaustSystem() {
 }
 
 ExhaustSystem::~ExhaustSystem() {
-    /* void */
+    delete m_pipe;
 }
 
 void ExhaustSystem::initialize(const Parameters &params) {
@@ -54,10 +58,68 @@ void ExhaustSystem::initialize(const Parameters &params) {
     m_rasp = params.rasp;
     m_afterfire = params.afterfire;
     m_dryMix = params.dryMix;
+
+    delete m_pipe;
+    m_pipe = nullptr;
+    if (params.pipePhysics > 0) {
+        PipeSolver::Parameters pp;
+        pp.length = params.length;
+        pp.diameter = std::sqrt(4 * params.collectorCrossSectionArea / constants::pi);
+        pp.dx = params.pipeDx;
+        pp.roughness = params.pipeRoughness;
+        pp.wallTemperature = params.pipeWallTemperature;
+        m_pipe = new PipeSolver;
+        m_pipe->initialize(pp);
+        m_pipeCoolKnee = params.pipeCoolKnee;
+        m_pipeCoolEta = params.pipeCoolEta;
+        m_pipeSourceLowpass = params.pipeSourceLowpass;
+    }
 }
 
 void ExhaustSystem::destroy() {
-    /* void */
+    delete m_pipe;
+    m_pipe = nullptr;
+}
+
+void ExhaustSystem::pipeInject(double dm, double temperature) {
+    double T = temperature;
+    if (T > m_pipeCoolKnee) T = m_pipeCoolKnee + (T - m_pipeCoolKnee) * m_pipeCoolEta;
+    m_pipeDm += dm;
+    if (dm > 0) { m_pipeDmT += dm * T; m_pipeDmPos += dm; }
+}
+
+void ExhaustSystem::pipeStep(double dt) {
+    if (m_pipe == nullptr) return;
+    const double rate = 1 / dt;
+    if (m_pipeLpRate != rate) {
+        // 2nd-order Butterworth low-pass on the valve flow (engine step chatter).
+        const double w = 2 * constants::pi * std::min(m_pipeSourceLowpass, 0.45 * rate) / rate, cw = std::cos(w), al = std::sin(w) / (2 * std::sqrt(0.5));
+        const double a0 = 1 + al;
+        m_pipeLp[0] = (1 - cw) / 2 / a0; m_pipeLp[1] = (1 - cw) / a0; m_pipeLp[2] = m_pipeLp[0];
+        m_pipeLp[3] = -2 * cw / a0; m_pipeLp[4] = (1 - al) / a0;
+        m_pipeLpRate = rate;
+    }
+    const double x = m_pipeDm * rate;
+    double *s = m_pipeLpState;
+    const double mdot = m_pipeLp[0] * x + m_pipeLp[1] * s[0] + m_pipeLp[2] * s[1] - m_pipeLp[3] * s[2] - m_pipeLp[4] * s[3];
+    s[1] = s[0]; s[0] = x; s[3] = s[2]; s[2] = mdot;
+
+    const double T = (m_pipeDmPos > 0) ? m_pipeDmT / m_pipeDmPos : m_pipeLastT;
+    m_pipeLastT = T;
+    m_pipeDm = m_pipeDmT = m_pipeDmPos = 0;
+
+    const double Q = m_pipe->advance(dt, mdot, m_pipe->cp() * T);
+    // Monopole at the outlet, observer 1 m away: p = rho0 / (4 pi) dQ/dt.
+    m_pipeAudioP.push_back((float)(m_pipe->ambientDensity() * (Q - m_pipeLastQ) * rate / (4 * constants::pi)));
+    m_pipeAudioQ.push_back((float)Q);
+    m_pipeLastQ = Q;
+}
+
+void ExhaustSystem::takePipeAudio(std::vector<float> &pressure, std::vector<float> &volumeFlux) {
+    pressure.swap(m_pipeAudioP);
+    volumeFlux.swap(m_pipeAudioQ);
+    m_pipeAudioP.clear();
+    m_pipeAudioQ.clear();
 }
 
 void ExhaustSystem::process(double dt) {
