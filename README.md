@@ -123,8 +123,12 @@ expansion-chamber transmission loss). Enable it per exhaust:
 exhaust_pipe exhaust0(..., physics: 1)   // sound from the pipe, engine unchanged
 exhaust_pipe exhaust0(..., physics: 2)   // the pipe also replaces the collector: its waves act on the engine
 ```
-`physics: 2` with `forced_induction` adds a turbine housing and turbine nozzle; `muffler`, `cat` and
-`resonator` become chambers/monolith sections in the pipe. The pipe sound is not yet routed to the app's audio:
+`physics: 2` with `forced_induction` adds a turbine housing, a turbine nozzle and a wastegate that opens only at
+full boost; `muffler`, `cat` and `resonator` become chambers/monolith sections in the pipe (joined by junctions
+that keep mass and energy). `physics_turbulence` (default 0.45) adds valve-jet turbulence on overrun only (pedal
+released, rpm falling): without it a coasting engine whines with perfectly clean harmonics. Engines with very
+high rpm and long valve overlap (the included "Zero") can fall into a low-power state with `physics: 2`, because
+the cylinders of a bank meet in one point of the pipe (no primary pipes yet): use `physics: 1` for them. The pipe sound is not yet routed to the app's audio:
 render it with the harness, `ESPIPEWAV=<prefix>` writes `<prefix>.wav`. Power with `physics: 2` differs from the
 default model by a few percent (turbo engines may need their boost curves recalibrated).
 

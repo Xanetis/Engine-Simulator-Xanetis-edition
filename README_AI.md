@@ -52,6 +52,13 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   by junctions (characteristics + Bernoulli + Borda-Carnot/contraction loss; expansion chamber TL within 0.3 dB of
   theory to ~1 kHz at 1.5 cm cells). exhaust_pipe maps muffler/cat/resonator to sections (pipe_muffler etc.).
   Tests for PipeSolver: workspace tool pipetest (built against src/pipe_solver.cpp).
+  Turbine: fixed nozzle (0.2 x outlet_flow_rate) + wastegate opening only when boost >= 0.9 x target (an earlier
+  adaptive nozzle opened fully on overrun and made turbo engines louder off-throttle). Overrun turbulence:
+  `pipe_turbulence` (0.45) x overrun factor from the PEDAL (`Engine::getSpeedControl()`, 0 = released) and falling
+  rpm (full from -200 rpm/s). Pitfall: `Engine::getThrottle()` is the plate closure (1 = shut), not the pedal.
+  `pipe_collector_volume` (NA): merge volume between runners and pipe (experimental; did not fix the Zero).
+  Known open issue: high-overlap engines (Zero) show a bistable low-power state in pipe_physics 2 (cylinders of a
+  bank meet in one pipe point; needs primary pipes = pipe network).
 - Exhaust sound: presets and included engines use ATG's recorded IRs via `exhaust_pipe(impulse_response: ...)`.
   The geometry-computed IR (`pipe_impulse_response`, default of `exhaust_pipe` when no IR is given) is experimental:
   its pulse attack (~1.4 ms) and ring (~6 ms) are far shorter than recorded open exhausts (~10 ms / 35-60 ms),
