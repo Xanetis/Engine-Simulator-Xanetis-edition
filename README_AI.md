@@ -53,7 +53,8 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   `upto <rpm>` / `downto <rpm>` (shift at an rpm) instead of fixed `run` times, so they fit any engine. `sweep a b step settle` is a
   full-throttle dyno (use settle >= 2 s for turbo engines; sweep in 100–500 rpm steps, 1000 rpm steps hide detail).
   Env: `ESTRACE=1` (per-frame trace incl. boost/spool/charge temp/BOV), `ESAFTER=1` (exhaust heat, overrun, pop
-  count), `ESENGVOL=0` / `ESTURBOVOL=0` (stems), `ESDUMPIR=<prefix>` (write generated IRs).
+  count), `ESENGVOL=0` / `ESTURBOVOL=0` (stems), `ESDUMPIR=<prefix>` (write generated IRs), `ESSIMFREQ=<Hz>` (override simulation_frequency), `ESFLOWDUMP=<prefix>` (per-step exhaust valve flow,
+  gas states and valve data as float32 rows + JSON layout, input for an offline pipe solver).
 - You cannot listen. Judge sound by measurement and say so: FFT band shares (20–200, 200–500, 500–1500,
   1500–5000, 5000–16000 Hz), spectral centroid, RMS in time windows, transient counts (2 ms envelope vs a
   60 ms median), and stems instead of file differences when the physics differs between variants. The final

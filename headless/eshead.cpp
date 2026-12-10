@@ -27,6 +27,11 @@
 // ESDUMPIR=<path prefix> writes generated exhaust IRs to <prefix>_<i>.wav.
 // Stems: ESENGVOL=0 renders the turbo layer alone, ESTURBOVOL=0 the engine alone.
 // Environment: ESTRACE=1 per-frame trace, ESVOL=x synth volume, ESDBG=1 chamber debug.
+// ESSIMFREQ=<Hz> overrides the engine's simulation_frequency (physics steps per second).
+// ESFLOWDUMP=<path prefix> records the exhaust source of every physics step for an offline
+// pipe solver: <prefix>.bin (float32 rows) and <prefix>.json (layout, geometry, field names).
+// Note: ATG's exhaust delay filters assume 10 kHz, so with ESSIMFREQ the rendered audio has
+// a shorter pipe delay; the dump itself is exact.
 //
 // Ported from the v0.1.11a Linux harness to master (PistonEngineSimulator) and MSVC.
 
@@ -96,9 +101,102 @@ namespace {
         f.write(reinterpret_cast<const char *>(s.data()), s.size() * 2);
     }
 
+    // Exhaust source recorder for the offline pipe solver (ESFLOWDUMP).
+    // One float32 row per physics step:
+    //   global: t [s], rpm, throttle setting [0..1], manifold pressure [Pa]
+    //   per cylinder (FieldsPerCylinder): see cylinderFields below.
+    struct FlowDump {
+        static constexpr int GlobalFields = 4;
+        static constexpr int FieldsPerCylinder = 10;
+        std::ofstream bin;
+        std::vector<float> row;
+        long long steps = 0;
+        double dtStep = 0;
+        int cylinders = 0;
+
+        bool open(const std::string &prefix, Engine *engine, double frequency) {
+            bin.open(prefix + ".bin", std::ios::binary);
+            if (!bin) return false;
+            cylinders = engine->getCylinderCount();
+            dtStep = 1.0 / frequency;
+            row.resize(GlobalFields + FieldsPerCylinder * cylinders);
+
+            std::ofstream js(prefix + ".json");
+            char buf[512];
+            js << "{\n";
+            std::snprintf(buf, sizeof(buf),
+                "  \"engine\": \"%s\",\n  \"simulation_frequency\": %.1f,\n  \"cylinder_count\": %d,\n"
+                "  \"exhaust_system_count\": %d,\n  \"row_floats\": %d,\n",
+                engine->getName().c_str(), frequency, cylinders,
+                engine->getExhaustSystemCount(), (int)row.size());
+            js << buf;
+            js << "  \"global_fields\": [\"t_s\", \"rpm\", \"throttle\", \"map_Pa\"],\n";
+            js << "  \"cylinder_fields\": [\"dn_mol\", \"dm_kg\", \"T_src_K\", \"gamma_src\", \"p_cyl_Pa\", "
+                  "\"T_cyl_K\", \"p_runner_Pa\", \"T_runner_K\", \"k_flow\", \"valve_lift_m\"],\n";
+            js << "  \"notes\": \"dn/dm: gas through the exhaust valve during the step, positive = out of the "
+                  "cylinder; src = the side it came from. Units SI.\",\n";
+            js << "  \"cylinders\": [\n";
+            for (int i = 0; i < cylinders; ++i) {
+                CombustionChamber *ch = engine->getChamber(i);
+                Piston *piston = ch->getPiston();
+                CylinderHead *head = ch->getCylinderHead();
+                const int ci = piston->getCylinderIndex();
+                ExhaustSystem *ex = head->getExhaustSystem(ci);
+                std::snprintf(buf, sizeof(buf),
+                    "    {\"bank\": %d, \"index_in_bank\": %d, \"exhaust_system\": %d, \"primary_length_m\": %.5f, "
+                    "\"runner_area_m2\": %.8f, \"sound_attenuation\": %.4f}%s\n",
+                    piston->getCylinderBank()->getIndex(), ci, ex->getIndex(),
+                    head->getHeaderPrimaryLength(ci), head->getExhaustRunnerCrossSectionArea(),
+                    head->getSoundAttenuation(ci), (i + 1 < cylinders) ? "," : "");
+                js << buf;
+            }
+            js << "  ],\n  \"exhaust_systems\": [\n";
+            for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
+                ExhaustSystem *ex = engine->getExhaustSystem(i);
+                std::snprintf(buf, sizeof(buf),
+                    "    {\"length_m\": %.4f, \"collector_area_m2\": %.8f, \"audio_volume\": %.4f}%s\n",
+                    ex->getLength(), ex->getCollectorCrossSectionArea(), ex->getAudioVolume(),
+                    (i + 1 < engine->getExhaustSystemCount()) ? "," : "");
+                js << buf;
+            }
+            js << "  ]\n}\n";
+            return true;
+        }
+
+        void step(Engine *engine, double throttle) {
+            float *r = row.data();
+            r[0] = (float)(steps * dtStep);
+            r[1] = (float)engine->getRpm();
+            r[2] = (float)throttle;
+            r[3] = (float)engine->getManifoldPressure();
+            for (int i = 0; i < cylinders; ++i) {
+                CombustionChamber *ch = engine->getChamber(i);
+                CylinderHead *head = ch->getCylinderHead();
+                const int ci = ch->getPiston()->getCylinderIndex();
+                const double dn = ch->getLastTimestepExhaustFlow();
+                const GasSystem &src = (dn >= 0) ? ch->m_system : ch->m_exhaustRunnerAndPrimary;
+                const double molarMass = (src.n() > 0) ? src.mass() / src.n() : 0.029;
+                float *f = r + GlobalFields + FieldsPerCylinder * i;
+                f[0] = (float)dn;
+                f[1] = (float)(dn * molarMass);
+                f[2] = (float)src.temperature();
+                f[3] = (float)src.heatCapacityRatio();
+                f[4] = (float)ch->m_system.pressure();
+                f[5] = (float)ch->m_system.temperature();
+                f[6] = (float)ch->m_exhaustRunnerAndPrimary.pressure();
+                f[7] = (float)ch->m_exhaustRunnerAndPrimary.temperature();
+                f[8] = (float)head->exhaustFlowRate(ci);
+                f[9] = (float)head->exhaustValveLift(ci);
+            }
+            bin.write(reinterpret_cast<const char *>(r), row.size() * sizeof(float));
+            ++steps;
+        }
+    };
+
     struct Ctx {
         HarnessSimulator *sim = nullptr;
         Engine *engine = nullptr;
+        FlowDump *dump = nullptr;
         double target = 0, setting = 0;
         double dynoSpeed = 0;  // rad/s, used when hold
         double clutchTarget = 1.0, clutch = 1.0, clutchRC = 0.001;
@@ -121,7 +219,9 @@ namespace {
         c.sim->m_dyno.m_rotationSpeed = c.dynoSpeed;
 
         c.sim->startFixedFrame(dt);
-        while (c.sim->simulateStep()) {}
+        while (c.sim->simulateStep()) {
+            if (c.dump != nullptr) c.dump->step(c.engine, c.setting);
+        }
         c.sim->endFrame();
         c.sim->renderAudioIfReady();
 
@@ -218,7 +318,13 @@ int main(int argc, char **argv) {
     sim.initialize(out.simulatorParameters);
     sim.loadSimulation(engine, out.vehicle, out.transmission);
     sim.setFluidSimulationSteps(8);
-    sim.setSimulationFrequency(engine->getSimulationFrequency());
+    int simFrequency = static_cast<int>(engine->getSimulationFrequency());
+    if (std::getenv("ESSIMFREQ")) {
+        simFrequency = std::atoi(std::getenv("ESSIMFREQ"));
+        std::printf("Simulation frequency overridden: %d Hz (engine script: %.0f Hz)\n",
+            simFrequency, engine->getSimulationFrequency());
+    }
+    sim.setSimulationFrequency(simFrequency);
 
     Synthesizer::AudioParameters ap = sim.synthesizer().getAudioParameters();
     ap.inputSampleNoise = static_cast<float>(engine->getInitialJitter());
@@ -259,6 +365,17 @@ int main(int argc, char **argv) {
     c.sim = &sim;
     c.engine = engine;
     if (argc > 3) c.recordAudio = true;
+
+    FlowDump flowDump;
+    if (std::getenv("ESFLOWDUMP")) {
+        if (!flowDump.open(std::getenv("ESFLOWDUMP"), engine, simFrequency)) {
+            std::printf("cannot open flow dump: %s\n", std::getenv("ESFLOWDUMP"));
+            return 6;
+        }
+        c.dump = &flowDump;
+        std::printf("Flow dump: %s.bin / .json (%d floats per step)\n",
+            std::getenv("ESFLOWDUMP"), (int)flowDump.row.size());
+    }
 
     std::ifstream cmds(argv[2]);
     if (!cmds) {
