@@ -112,7 +112,21 @@ Presets (recorded ATG sound): `short_pipe_exhaust` (minimal_muffling_01), `strai
 
 Known limitation: the computed pipe impulse response rings for only ~6 ms with a ~1.4 ms attack, against
 ~10 ms attack and ~35-60 ms ring for the recorded open exhausts, so single pulses sound like a rod hitting
-concrete. A gas-dynamics model of the pipe is planned.
+concrete.
+
+### Pipe gas dynamics (experimental, harness only for now)
+
+A 1D gas-dynamics model of the exhaust pipe (Euler equations, MUSCL-Hancock + HLLC, wall friction and heat,
+radiating open end), validated against analytic cases (shock tube, pipe resonances, open-end reflection,
+expansion-chamber transmission loss). Enable it per exhaust:
+```
+exhaust_pipe exhaust0(..., physics: 1)   // sound from the pipe, engine unchanged
+exhaust_pipe exhaust0(..., physics: 2)   // the pipe also replaces the collector: its waves act on the engine
+```
+`physics: 2` with `forced_induction` adds a turbine housing and turbine nozzle; `muffler`, `cat` and
+`resonator` become chambers/monolith sections in the pipe. The pipe sound is not yet routed to the app's audio:
+render it with the harness, `ESPIPEWAV=<prefix>` writes `<prefix>.wav`. Power with `physics: 2` differs from the
+default model by a few percent (turbo engines may need their boost curves recalibrated).
 
 ### Headless rendering
 
@@ -124,13 +138,13 @@ Commands: `ign`, `starter`, `throttle`, `throttlerc`, `gear`, `clutch`, `clutchr
 `upto <rpm> [max s]` / `downto <rpm> [max s]` (run until the engine reaches an rpm, e.g. shift points; see
 `headless/scenarios/pull_shift_rpm.txt`),
 `sweep <from> <to> <step> <settle>` (full-throttle dyno), `log`. Environment: `ESENGVOL=0` renders only the
-turbo layer, `ESTURBOVOL=0` only the engine (stems for mixing), `ESTRACE=1` prints a per-frame trace.
+turbo layer, `ESTURBOVOL=0` only the engine (stems for mixing), `ESTRACE=1` prints a per-frame trace, `ESPIPEWAV=<prefix>` the gas-dynamics pipe sound.
 
 ## Limitations
 
 - Windows only, like the original.
-- The forced induction model is driven by curves, not compressor maps. Exhaust acoustics are a 1D linear
-  model plus rasp and afterfire as effects, not full gas dynamics.
+- The forced induction model is driven by curves, not compressor maps. By default exhaust acoustics are a 1D
+  linear model plus rasp and afterfire as effects; the gas-dynamics pipe (above) is experimental and harness-only.
 - The simulator tends to overestimate naturally aspirated torque; some engines are calibrated to real figures
   (explained in their headers).
 - Engine scripts using the new nodes do not load in the original Engine Simulator.
