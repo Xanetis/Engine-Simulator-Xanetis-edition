@@ -36,6 +36,38 @@ void PipeSolver::initialize(const Parameters &params) {
     m_radY = m_radU = 0;
     m_steps = 0;
     m_sinceViscosity = 0;
+    // Sections: per-cell area, diameter and losses; faces take the smaller neighbouring area
+    // (a sudden expansion/contraction sits on a face).
+    m_uniform = params.sections.empty();
+    m_Ac.assign(m_N + 4, m_area); m_dCell.assign(m_N + 4, m_diameter);
+    m_sigA.assign(m_N + 4, 0.0); m_sigL.assign(m_N + 4, 0.0); m_zeta.assign(m_N + 4, 0.0);
+    m_uMean.assign(m_N + 4, 0.0);
+    for (const Section &sec : params.sections) {
+        for (int i = 0; i < m_N; ++i) {
+            const double x = (i + 0.5) * m_dx;
+            if (x < sec.x0 - sec.taper || x >= sec.x1 + sec.taper) continue;
+            const int c = 2 + i;
+            // Linear area transition over `taper` at each end (a sharp jump on the grid loses
+            // energy: the Riemann solver sees a velocity jump it cannot represent).
+            double w = 1.0;
+            if (sec.taper > 0) {
+                if (x < sec.x0 + sec.taper) w = std::max(0.0, std::min(1.0, (x - (sec.x0 - sec.taper)) / (2 * sec.taper)));
+                else if (x > sec.x1 - sec.taper) w = std::max(0.0, std::min(1.0, ((sec.x1 + sec.taper) - x) / (2 * sec.taper)));
+            }
+            m_Ac[c] = m_area * std::max(0.05, 1.0 + w * (sec.areaRatio - 1.0));
+            if (x < sec.x0 || x >= sec.x1) { m_dCell[c] = std::sqrt(4 * m_Ac[c] / Pi); continue; }
+            m_dCell[c] = std::sqrt(4 * m_Ac[c] / Pi);
+            m_sigA[c] += sec.acousticDamping;
+            m_sigL[c] += sec.linearResistance;
+            const double len = std::max(m_dx, sec.x1 - sec.x0);
+            m_zeta[c] += sec.lossCoefficient * m_dx / len;      // spread over the section
+        }
+    }
+    for (int c : { 0, 1 }) { m_Ac[c] = m_Ac[2]; m_dCell[c] = m_dCell[2]; }
+    for (int c : { m_N + 2, m_N + 3 }) { m_Ac[c] = m_Ac[m_N + 1]; m_dCell[c] = m_dCell[m_N + 1]; }
+    m_Af.assign(m_N + 4, m_area);
+    for (int i = 0; i < m_N + 3; ++i) m_Af[i] = std::min(m_Ac[i], m_Ac[i + 1]);
+
     if (m_params.roughness >= 0) buildFrictionTable();
     updateViscosity();
     m_lastMaxSpeed = maxSignalSpeed();
@@ -192,27 +224,39 @@ double PipeSolver::step(double dt, double mdotIn, double hIn) {
     for (int i = 1; i <= N + 1; ++i) m_F[i] = hllc(m_WR[i], m_WL[i + 1], m_C[i], m_C[i + 1]);
     m_F[1] = { 0, m_W[2].p, 0 };                                      // exact wall flux
     const double rhoUp = (m_F[N + 1].r >= 0) ? m_W[N + 1].r : m_W[N + 2].r;
-    const double volumeFlux = m_F[N + 1].r * m_area / rhoUp;
+    const double volumeFlux = m_F[N + 1].r * (m_uniform ? m_area : m_Af[N + 1]) / rhoUp;
 
     const double c = dt / m_dx;
-    for (int i = 2; i <= N + 1; ++i) {
-        m_Q[i].r -= c * (m_F[i].r - m_F[i - 1].r);
-        m_Q[i].m -= c * (m_F[i].m - m_F[i - 1].m);
-        m_Q[i].E -= c * (m_F[i].E - m_F[i - 1].E);
+    if (m_uniform) {
+        for (int i = 2; i <= N + 1; ++i) {
+            m_Q[i].r -= c * (m_F[i].r - m_F[i - 1].r);
+            m_Q[i].m -= c * (m_F[i].m - m_F[i - 1].m);
+            m_Q[i].E -= c * (m_F[i].E - m_F[i - 1].E);
+        }
+    }
+    else {
+        // Quasi-1D: fluxes through the face areas, plus the wall pressure force p dA/dx.
+        for (int i = 2; i <= N + 1; ++i) {
+            const double ci = c / m_Ac[i];
+            const double aR = m_Af[i], aL = m_Af[i - 1];
+            m_Q[i].r -= ci * (m_F[i].r * aR - m_F[i - 1].r * aL);
+            m_Q[i].m -= ci * (m_F[i].m * aR - m_F[i - 1].m * aL - m_W[i].p * (aR - aL));
+            m_Q[i].E -= ci * (m_F[i].E * aR - m_F[i - 1].E * aL);
+        }
     }
 
     // Valve injection into the first cell; extraction from the head cells by mass,
     // at most half of their gas per step.
     if (mdotIn > 0) {
-        const double v = m_area * m_dx;
+        const double v = (m_uniform ? m_area : m_Ac[2]) * m_dx;
         m_Q[2].r += mdotIn * dt / v;
         m_Q[2].E += mdotIn * hIn * dt / v;
     }
     else if (mdotIn < 0) {
         const int cells = std::max(1, std::min(m_extractCells, N));
         double mass = 0;
-        for (int i = 2; i < 2 + cells; ++i) mass += m_Q[i].r;
-        mass *= m_area * m_dx;
+        for (int i = 2; i < 2 + cells; ++i) mass += m_Q[i].r * (m_uniform ? m_area : m_Ac[i]);
+        mass *= m_dx;
         const double take = std::min(-mdotIn * dt, 0.5 * mass);
         const double f = take / mass;
         for (int i = 2; i < 2 + cells; ++i) {
@@ -234,9 +278,25 @@ double PipeSolver::step(double dt, double mdotIn, double hIn) {
         Prim w = toPrim(m_Q[i]);
         const double T = w.p / (w.r * m_R);
         const double au = std::abs(w.u);
-        const double fD = perCell ? frictionFactor(w.r * au * m_diameter / m_mu[i]) : m_params.friction;
-        m_Q[i].m /= 1 + kf * fD * au;
-        m_Q[i].E += kh * (fD * 0.125 * w.r * cpv * au + m_params.heatFloor) * (m_params.wallTemperature - T);
+        if (m_uniform) {
+            const double fD = perCell ? frictionFactor(w.r * au * m_diameter / m_mu[i]) : m_params.friction;
+            m_Q[i].m /= 1 + kf * fD * au;
+            m_Q[i].E += kh * (fD * 0.125 * w.r * cpv * au + m_params.heatFloor) * (m_params.wallTemperature - T);
+        }
+        else {
+            const double d = m_dCell[i];
+            const double fD = perCell ? frictionFactor(w.r * au * d / m_mu[i]) : m_params.friction;
+            // Wall friction + section loss (both quadratic), linear resistance: semi-implicit.
+            m_Q[i].m /= 1 + dt * (fD / (2 * d) * au + m_zeta[i] / (2 * m_dx) * au + m_sigL[i]);
+            // Acoustic damping (packing): pulls u toward its local mean, leaves the mean flow.
+            if (m_sigA[i] > 0) {
+                const double u = m_Q[i].m / m_Q[i].r;
+                const double un = (u + dt * m_sigA[i] * m_uMean[i]) / (1 + dt * m_sigA[i]);
+                m_Q[i].m = m_Q[i].r * un;
+                m_uMean[i] += (dt / (0.02 + dt)) * (un - m_uMean[i]);   // 20 ms local mean
+            }
+            m_Q[i].E += dt * 4 / d * (fD * 0.125 * w.r * cpv * au + m_params.heatFloor) * (m_params.wallTemperature - T);
+        }
         w = toPrim(m_Q[i]);
         if (w.p < m_pFloor) { w.p = m_pFloor; m_Q[i] = toCons(w); }
         m_W[i] = w;
