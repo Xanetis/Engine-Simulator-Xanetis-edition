@@ -355,105 +355,158 @@ void PistonEngineSimulator::simulateStep_() {
     im->resetIgnitionEvents();
 }
 
+namespace {
+    // Implicit flow from several gas volumes into one sink (Xan & Claude). The sink pressure
+    // responds to the total inflow m as p(m) = p0 + Z (m - mRef); the orifice law is a square
+    // root near equal pressures, so the root of flow(p(m)) = m is bracketed and refined with
+    // Illinois (Newton with a numerical derivative did not converge and the loop blew up).
+    // The gas is then moved with GasSystem::flow against a large reservoir at the solved
+    // pressure; onMoved(i, dn) receives the moles moved from source i (+ = into the sink).
+    struct FlowSource { GasSystem *gas; double P, T, hcr, chokeLimit, chokeRate, area, k; };
+
+    template <typename OnMoved>
+    double solveFlowsInto(
+        FlowSource *src, int n, double p0, double Z, double mRef, double sinkT,
+        double sinkArea, double dt, double &pSolved, OnMoved onMoved)
+    {
+        const double M = units::AirMolecularMass;
+        auto totalFlow = [&](double p) {
+            double sum = 0;
+            for (int i = 0; i < n; ++i) {
+                const FlowSource &r = src[i];
+                sum += GasSystem::flowRate(r.k, r.P, p, r.T, sinkT, r.hcr, r.chokeLimit, r.chokeRate) * M;
+            }
+            return sum;
+        };
+        auto g = [&](double mm) { return totalFlow(std::max(1000.0, p0 + Z * (mm - mRef))) - mm; };
+        double a = mRef, ga = g(a);
+        double step = std::max(1e-3, std::abs(ga));
+        double b = a + ((ga > 0) ? step : -step), gb = g(b);
+        for (int it = 0; it < 40 && (ga > 0) == (gb > 0); ++it) {
+            a = b; ga = gb;
+            step *= 2;
+            b = a + ((ga > 0) ? step : -step);
+            gb = g(b);
+        }
+        double m = b;
+        int side = 0;
+        for (int it = 0; it < 30; ++it) {
+            m = (a * gb - b * ga) / (gb - ga);
+            const double gm = g(m);
+            if (std::abs(gm) < 1e-7 + 1e-5 * std::abs(m)) break;
+            if ((gm > 0) == (ga > 0)) { a = m; ga = gm; if (side == -1) gb *= 0.5; side = -1; }
+            else { b = m; gb = gm; if (side == 1) ga *= 0.5; side = 1; }
+        }
+        pSolved = std::max(1000.0, p0 + Z * (m - mRef));
+
+        GasSystem::Mix exhaustMix;
+        exhaustMix.p_fuel = 0;
+        exhaustMix.p_inert = 1.0;
+        exhaustMix.p_o2 = 0.0;
+        GasSystem sink;
+        sink.initialize(pSolved, units::volume(1000.0, units::m3), sinkT, exhaustMix);
+        sink.setGeometry(units::distance(10.0, units::m), units::distance(10.0, units::m), 1.0, 0.0);
+
+        double total = 0;
+        for (int i = 0; i < n; ++i) {
+            const FlowSource &r = src[i];
+            GasSystem::FlowParameters fp;
+            fp.k_flow = r.k;
+            fp.dt = dt;
+            fp.crossSectionArea_0 = r.area;
+            fp.crossSectionArea_1 = sinkArea;
+            fp.direction_x = 1.0;
+            fp.direction_y = 0.0;
+            fp.system_0 = r.gas;
+            fp.system_1 = &sink;
+            const double dn = GasSystem::flow(fp);
+            onMoved(i, dn);
+            total += dn * M;
+        }
+        return total / dt;
+    }
+
+    FlowSource makeSource(GasSystem *g, double area, double k) {
+        const int dof = g->degreesOfFreedom();
+        return { g, g->pressure() + g->dynamicPressure(1.0, 0.0), g->temperature(),
+            g->heatCapacityRatio(), GasSystem::chokedFlowLimit(dof), GasSystem::chokedFlowRate(dof), area, k };
+    }
+}
+
 void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt) {
     PipeSolver *pipe = exhaust->getPipe();
+    const double M = units::AirMolecularMass;
+
+    // Runners of this exhaust (state after this step's valve flow).
+    FlowSource runners[64];
+    double runnerEPerMol[64];
+    int n = 0;
+    for (int j = 0; j < m_engine->getCylinderCount() && n < 64; ++j) {
+        CombustionChamber *chamber = m_engine->getChamber(j);
+        CylinderHead *head_ = chamber->getCylinderHead();
+        if (head_->getExhaustSystem(chamber->getPiston()->getCylinderIndex()) != exhaust) continue;
+        GasSystem *g = &chamber->m_exhaustRunnerAndPrimary;
+        runnerEPerMol[n] = g->kineticEnergyPerMol();
+        runners[n++] = makeSource(g, head_->getExhaustRunnerCrossSectionArea(), exhaust->getPrimaryFlowRate());
+    }
+
+    FlowSource source[64];
+    int ns = 0;
+    if (exhaust->pipeTurbine()) {
+        // Stage 1: runners -> turbine housing, against the housing's own compliance
+        // (adiabatic: dp = gamma p / (rho V) dm). Done implicitly as well: the engine's explicit
+        // flow into a small housing overshoots and rings (pressure spikes of ~170 bar seen).
+        GasSystem *housing = exhaust->getSystem();
+        const double Ph = housing->pressure(), Th0 = housing->temperature();
+        const double mass = std::max(1e-9, housing->mass());
+        const double Zh = housing->heatCapacityRatio() * Ph * dt / mass;
+        double pH;
+        const GasSystem::Mix housingMix = housing->mix();
+        const double housingEPerMol = (housing->n() > 0) ? housing->kineticEnergyPerMol() : 0.0;
+        solveFlowsInto(runners, n, Ph, Zh, 0.0, Th0, exhaust->getCollectorCrossSectionArea(), dt, pH,
+            [&](int i, double dn) {
+                if (dn > 0) housing->gainN(dn, runnerEPerMol[i], runners[i].gas->mix());
+                else if (dn < 0) housing->loseN(-dn, housingEPerMol);
+            });
+        (void)housingMix;
+        source[ns++] = makeSource(housing, exhaust->getCollectorCrossSectionArea(), exhaust->getTurbineFlowRate());
+    }
+    else {
+        for (int i = 0; i < n; ++i) source[ns++] = runners[i];
+    }
+
+    // Stage 2: sources -> pipe head, against the pipe-end response p = p0 + (c/A)(m - m_prev).
     const PipeSolver::Prim head = pipe->cell(0);
     const double Th = head.p / (head.r * pipe->getGasConstant());
     const double Z = std::sqrt(pipe->getGamma() * head.p / head.r) / pipe->getArea();   // [Pa / (kg/s)]
-    const double mPrev = exhaust->getPipeLastInflow();
-    const double M = units::AirMolecularMass;
+    double pHead;
+    const double total = solveFlowsInto(source, ns, head.p, Z, exhaust->getPipeLastInflow(), Th,
+        exhaust->getCollectorCrossSectionArea(), dt, pHead,
+        [&](int i, double dn) {
+            const FlowSource &r = source[i];
+            double Tin = (dn > 0) ? r.T : Th;
+            if (dn > 0 && exhaust->pipeTurbine()) {
+                // The turbine takes work out of the gas: expansion from the housing to the pipe
+                // head with 70% isentropic efficiency.
+                const double pr = std::min(1.0, pHead / std::max(r.P, 1.0));
+                Tin = r.T * (1 - 0.7 * (1 - std::pow(pr, (r.hcr - 1) / r.hcr)));
+            }
+            exhaust->pipeInject(dn * M, Tin);
+        });
+    exhaust->setPipeLastInflow(total);
+    if (exhaust->pipeTurbine() && ns > 0) exhaust->updateTurbine(source[0].P - pHead, dt);
 
-    // Sources: the runners of this exhaust (state after this step's valve flow), or with a
-    // turbo the turbine housing, which flows into the pipe head through the turbine nozzle.
-    struct Runner { GasSystem *gas; double P, T, hcr, chokeLimit, chokeRate, area, k; };
-    Runner runners[64];
-    int n = 0;
-    double offset = 0;
-    auto addSource = [&](GasSystem *g, double area, double k) {
-        const int dof = g->degreesOfFreedom();
-        runners[n++] = { g, g->pressure() + g->dynamicPressure(1.0, 0.0), g->temperature(),
-            g->heatCapacityRatio(), GasSystem::chokedFlowLimit(dof), GasSystem::chokedFlowRate(dof), area, k };
-    };
-    if (exhaust->pipeTurbine()) {
-        addSource(exhaust->getSystem(), exhaust->getCollectorCrossSectionArea(), exhaust->getTurbineFlowRate());
-    }
-    else {
-        for (int j = 0; j < m_engine->getCylinderCount() && n < 64; ++j) {
-            CombustionChamber *chamber = m_engine->getChamber(j);
-            CylinderHead *head_ = chamber->getCylinderHead();
-            if (head_->getExhaustSystem(chamber->getPiston()->getCylinderIndex()) != exhaust) continue;
-            addSource(&chamber->m_exhaustRunnerAndPrimary, head_->getExhaustRunnerCrossSectionArea(), exhaust->getPrimaryFlowRate());
+    if (const char *dbgEnv = std::getenv("ESPIPEDBG")) {
+        // Debug (Xan & Claude): ESPIPEDBG=<first fluid step> prints every 10th step for 2000 steps.
+        static long long s_step = 0;
+        const long long start = std::atoll(dbgEnv);
+        if (exhaust->getIndex() == 0) ++s_step;
+        if (s_step >= start && s_step < start + 2000 && s_step % 10 == 0) {
+            std::printf("PIPEDBG %lld ex%d src0 P %.0f T %.0f | head p %.0f T %.0f | m %.4f kg/s | k %.4g kout %.4g | n %d\n",
+                s_step, exhaust->getIndex(), ns > 0 ? source[0].P : 0.0, ns > 0 ? source[0].T : 0.0, pHead, Th, total,
+                ns > 0 ? source[0].k : 0.0, exhaust->getOutletFlowRate(), ns);
         }
     }
-
-    auto totalFlow = [&](double p) {
-        double sum = 0;
-        for (int i = 0; i < n; ++i) {
-            const Runner &r = runners[i];
-            sum += GasSystem::flowRate(r.k, r.P, p + offset, r.T, Th, r.hcr, r.chokeLimit, r.chokeRate) * M;
-        }
-        return sum;
-    };
-
-    // g(m) = flow(p(m)) - m is strictly decreasing (flow falls as the head pressure rises),
-    // but steep (square root) near equal pressures: bracket the root, then Illinois.
-    auto g = [&](double mm) { return totalFlow(head.p + Z * (mm - mPrev)) - mm; };
-    double a = mPrev, ga = g(a);
-    double step = std::max(1e-3, std::abs(ga));
-    double b = a + ((ga > 0) ? step : -step), gb = g(b);
-    for (int it = 0; it < 40 && (ga > 0) == (gb > 0); ++it) {
-        a = b; ga = gb;
-        step *= 2;
-        b = a + ((ga > 0) ? step : -step);
-        gb = g(b);
-    }
-    double m = b;
-    int side = 0;
-    for (int it = 0; it < 30; ++it) {
-        m = (a * gb - b * ga) / (gb - ga);
-        const double gm = g(m);
-        if (std::abs(gm) < 1e-7 + 1e-5 * std::abs(m)) break;
-        if ((gm > 0) == (ga > 0)) { a = m; ga = gm; if (side == -1) gb *= 0.5; side = -1; }
-        else { b = m; gb = gm; if (side == 1) ga *= 0.5; side = 1; }
-    }
-    const double pHead = std::max(1000.0, head.p + Z * (m - mPrev));
-
-    // Move the gas with the engine's own flow model against the solved head pressure
-    // (a large reservoir at that pressure), then hand it to the pipe.
-    GasSystem::Mix exhaustMix;
-    exhaustMix.p_fuel = 0;
-    exhaustMix.p_inert = 1.0;
-    exhaustMix.p_o2 = 0.0;
-    GasSystem sink;
-    sink.initialize(pHead + offset, units::volume(1000.0, units::m3), Th, exhaustMix);
-    sink.setGeometry(units::distance(10.0, units::m), units::distance(10.0, units::m), 1.0, 0.0);
-
-    double total = 0;
-    for (int i = 0; i < n; ++i) {
-        const Runner &r = runners[i];
-        GasSystem::FlowParameters fp;
-        fp.k_flow = r.k;
-        fp.dt = dt;
-        fp.crossSectionArea_0 = r.area;
-        fp.crossSectionArea_1 = exhaust->getCollectorCrossSectionArea();
-        fp.direction_x = 1.0;
-        fp.direction_y = 0.0;
-        fp.system_0 = r.gas;
-        fp.system_1 = &sink;
-        const double dn = GasSystem::flow(fp);              // [mol], + = runner -> pipe
-        const double dm = dn * M;
-        double Tin = (dn > 0) ? r.T : Th;
-        if (dn > 0 && exhaust->pipeTurbine()) {
-            // The turbine takes work out of the gas: expansion from the housing to the pipe head
-            // with 70% isentropic efficiency (the downstream gas is cooler and its pulses weaker).
-            const double pr = std::min(1.0, pHead / std::max(r.P, 1.0));
-            Tin = r.T * (1 - 0.7 * (1 - std::pow(pr, (r.hcr - 1) / r.hcr)));
-        }
-        exhaust->pipeInject(dm, Tin);
-        total += dm;
-    }
-    exhaust->setPipeLastInflow(total / dt);
-    if (exhaust->pipeTurbine() && n > 0) exhaust->updateTurbine(runners[0].P - pHead, dt);
 }
 
 double PistonEngineSimulator::getTotalExhaustFlow() const {
