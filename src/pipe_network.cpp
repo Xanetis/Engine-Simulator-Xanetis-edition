@@ -62,11 +62,77 @@ void PipeNetwork::solveNode(const Node &node) {
         return m;
     };
 
+    double v[16], pb[16], rho[16], h0[16];
+    bool solved = false;
+
+    if (node.collector) {
+        // Axial momentum balance. Upstream branches (pipe tails) share the entry pressure Pe,
+        // the downstream branch (the head) has its own pressure pd:
+        //   mass:     sum A_i rho_i v_i = A_d rho_d w
+        //   momentum: Pe A_d + sum rho_i v_i^2 A_i = pd A_d + rho_d w^2 A_d
+        // with v_i = (J_i - Pe) / Z_i (into the node), w = (pd - J_d) / Z_d (out of it).
+        int down = -1, nDown = 0;
+        for (int i = 0; i < nb; ++i) if (b[i].head) { down = i; ++nDown; }
+        if (nDown == 1 && nb >= 2) {
+            const B &d = b[down];
+            const double Ad = d.e.area, rd = d.e.r, Zd = d.Z;
+            auto eval = [&](double Pe, double pd, double &F1, double &F2) {
+                F1 = 0; F2 = Pe * Ad - pd * Ad;
+                for (int i = 0; i < nb; ++i) {
+                    if (i == down) continue;
+                    const double vi = (b[i].J - Pe) / b[i].Z;
+                    F1 += b[i].e.area * b[i].e.r * vi;
+                    F2 += b[i].e.r * vi * vi * b[i].e.area;
+                }
+                const double w = (pd - d.J) / Zd;
+                F1 -= Ad * rd * w;
+                F2 -= rd * w * w * Ad;
+            };
+            // Start: common pressure from the mass balance (acoustic, no momentum terms).
+            double sa = Ad * rd / Zd, sj = Ad * rd * d.J / Zd;
+            for (int i = 0; i < nb; ++i) if (i != down) { sa += b[i].e.area * b[i].e.r / b[i].Z; sj += b[i].e.area * b[i].e.r * b[i].J / b[i].Z; }
+            double Pe = sj / sa, pd = Pe;
+            bool ok = true;
+            for (int it = 0; it < 12; ++it) {
+                double F1, F2;
+                eval(Pe, pd, F1, F2);
+                if (std::abs(F1) < 1e-10 && std::abs(F2) < 1e-6 * Ad * std::max(1.0, std::abs(Pe))) break;
+                // Analytic Jacobian.
+                double a11 = 0, a21 = Ad;
+                for (int i = 0; i < nb; ++i) {
+                    if (i == down) continue;
+                    const double vi = (b[i].J - Pe) / b[i].Z;
+                    a11 -= b[i].e.area * b[i].e.r / b[i].Z;
+                    a21 -= 2 * b[i].e.r * vi * b[i].e.area / b[i].Z;
+                }
+                const double w = (pd - d.J) / Zd;
+                const double a12 = -Ad * rd / Zd;
+                const double a22 = -Ad - 2 * rd * w * Ad / Zd;
+                const double det = a11 * a22 - a12 * a21;
+                if (!(std::abs(det) > 1e-30)) { ok = false; break; }
+                double dPe = (-F1 * a22 + F2 * a12) / det;
+                double dpd = (-a11 * F2 + a21 * F1) / det;
+                const double lim = 0.5 * std::max(Pe, pd);
+                dPe = std::max(-lim, std::min(lim, dPe));
+                dpd = std::max(-lim, std::min(lim, dpd));
+                Pe += dPe; pd += dpd;
+                if (!(Pe > 1000 && pd > 1000)) { ok = false; break; }
+            }
+            if (ok) {
+                for (int i = 0; i < nb; ++i) {
+                    if (i == down) { v[i] = -(pd - d.J) / Zd; pb[i] = pd; }      // v: into the node
+                    else { v[i] = (b[i].J - Pe) / b[i].Z; pb[i] = Pe; }
+                }
+                solved = true;
+            }
+        }
+    }
+
     // Bracket: at P = min J every branch flows in (m >= 0), at P = max J every branch flows out.
     double lo = b[0].J, hi = b[0].J;
     for (int i = 1; i < nb; ++i) { lo = std::min(lo, b[i].J); hi = std::max(hi, b[i].J); }
     double P = 0.5 * (lo + hi);
-    if (hi - lo > 1e-9) {
+    if (!solved && hi - lo > 1e-9) {
         double a = lo, fa = massIn(lo), c = hi, fc = massIn(hi);
         int side = 0;
         for (int it = 0; it < 40; ++it) {
@@ -81,20 +147,18 @@ void PipeNetwork::solveNode(const Node &node) {
     P = std::max(P, 100.0);
 
     // Branch states; inflowing branches set the mixed stagnation enthalpy.
-    double v[16], pb[16], rho[16], h0[16];
     double mIn = 0, hIn = 0, mOutRaw = 0;
     for (int i = 0; i < nb; ++i) {
         const B &x = b[i];
-        v[i] = velocity(x, P);
+        if (!solved) {
+            v[i] = velocity(x, P);
+            pb[i] = (v[i] >= 0) ? P : std::max(100.0, P - 0.5 * x.e.r * v[i] * v[i]);
+        }
         if (v[i] >= 0) {
-            pb[i] = P;
-            rho[i] = x.e.r * std::pow(std::max(P, 100.0) / x.e.p, 1 / x.gamma);
+            rho[i] = x.e.r * std::pow(std::max(pb[i], 100.0) / x.e.p, 1 / x.gamma);
             h0[i] = x.cp * (x.e.p / (x.e.r * x.R)) + 0.5 * x.e.uIn * x.e.uIn;   // stagnation, from the cell
             const double m = x.e.area * rho[i] * v[i];
             mIn += m; hIn += m * h0[i];
-        }
-        else {
-            pb[i] = std::max(100.0, P - 0.5 * x.e.r * v[i] * v[i]);
         }
     }
     const double h0Mix = (mIn > 1e-12) ? hIn / mIn : 0.0;

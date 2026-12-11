@@ -27,6 +27,13 @@ class PipeNetwork {
         int addPipe(const PipeSolver::Parameters &params);
         int addNode();
         void connect(int node, int pipe, bool head);
+        // Collector node: pipes ending at the node (tails) flow along one axis into the single
+        // pipe starting there (head), e.g. primaries into a collector. Solved with the axial
+        // momentum balance (sum (p + rho u^2) A upstream = downstream), which carries the
+        // jets' momentum on and gives the ejector effect between primaries; for one pipe on
+        // each side it is the Borda-Carnot expansion. Other nodes (tees, balance pipes, side
+        // branches) use the common-pressure model.
+        void setCollector(int node, bool collector) { m_nodes[node].collector = collector; }
 
         void initialize();
 
@@ -43,7 +50,7 @@ class PipeNetwork {
 
     protected:
         struct Branch { int pipe; bool head; };
-        struct Node { std::vector<Branch> branches; };
+        struct Node { std::vector<Branch> branches; bool collector = false; };
 
         void solveNode(const Node &node);
 

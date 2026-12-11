@@ -165,8 +165,9 @@ void ExhaustSystem::buildPipeNetwork(const std::vector<CylinderLink> &cylinders)
     };
 
     if (m_pipeLayout == 1) {
-        // N-1: primaries join the main pipe at one node.
+        // N-1: primaries join the main pipe at one collector node.
         const int node = net->addNode();
+        net->setCollector(node, true);
         for (const CylinderLink &c : cylinders) {
             const int i = net->addPipe(primary(c));
             net->connect(node, i, false);
@@ -183,6 +184,7 @@ void ExhaustSystem::buildPipeNetwork(const std::vector<CylinderLink> &cylinders)
         std::vector<int> balanceNodes;
         for (const CylinderLink &c : cylinders) {
             const int head = net->addNode();
+            net->setCollector(head, true);                   // primary -> main pipe
             const int ip = net->addPipe(primary(c));
             net->connect(head, ip, false);
             m_netInletOfChamber[c.chamber] = ip;
