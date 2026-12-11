@@ -274,7 +274,37 @@ void CombustionChamber::flow(double dt) {
     flowParams.direction_y = 0.0;
     flowParams.system_0 = &m_intakeRunnerAndManifold;
     flowParams.system_1 = &m_system;
+    const double runnerE_perMol = m_intakeRunnerAndManifold.kineticEnergyPerMol();
+    const double cylE_perMol = m_system.kineticEnergyPerMol();
     const double intakeFlow = GasSystem::flow(flowParams);
+
+    if (exhaust->pipeFeedback()) {
+        if (intakeFlow < 0) {
+            // Reversion: cylinder gas enters the runner and is held as a slug at the valve.
+            m_revN += -intakeFlow;
+            m_revE += -intakeFlow * cylE_perMol;
+        }
+        else if (intakeFlow > 0 && m_revN > 0) {
+            // The slug returns first: correct the energy GasSystem::flow moved at the
+            // runner's mean energy per mol.
+            const double nR = m_intakeRunnerAndManifold.n() + intakeFlow;     // before the flow
+            const double ER = runnerE_perMol * nR;
+            const double nS = std::min(m_revN, 0.9 * nR);
+            const double eS = m_revE / m_revN;
+            const double eF = (nR - nS > 1e-12) ? std::max(0.0, (ER - nS * eS) / (nR - nS)) : eS;
+            const double dS = std::min(intakeFlow, nS);
+            const double actual = dS * eS + (intakeFlow - dS) * eF;
+            const double dE = actual - intakeFlow * runnerE_perMol;
+            m_intakeRunnerAndManifold.changeEnergy(-dE);
+            m_system.changeEnergy(dE);
+            m_revN = nS - dS;
+            m_revE = m_revN * eS;
+        }
+        if (m_revN > 0.9 * m_intakeRunnerAndManifold.n()) {
+            const double s = 0.9 * m_intakeRunnerAndManifold.n() / m_revN;
+            m_revN *= s; m_revE *= s;
+        }
+    }
 
     m_intakeRunnerAndManifold.dissipateExcessVelocity();
     m_system.dissipateExcessVelocity();

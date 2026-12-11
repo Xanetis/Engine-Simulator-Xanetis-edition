@@ -50,6 +50,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -222,10 +223,80 @@ namespace {
         }
     };
 
+    // Per-cycle cylinder diagnostics (ESCYLDBG=<cylinder>,<start time s>): at every ignition of
+    // that cylinder, prints the gas exchange of the cycle before (mmol through the intake valve
+    // in / back out, through the exhaust valve out / back in), the charge at ignition (fuel,
+    // O2 and inert fractions, mol), and how the previous flame ended (burnt share, efficiency,
+    // peak pressure, AFR).
+    struct CylDebug {
+        int cyl = 0;
+        double tStart = 0, t = 0, dt = 0;
+        bool lastLit = false;
+        double inPos = 0, inNeg = 0, exOut = 0, exBack = 0, peakP = 0;
+        double lastPct = 0, lastEff = 0, lastPeak = 0, lastAfr = 0;
+        // Work [J] with both valves closed / exhaust open / intake open (overlap counts as
+        // intake), mean pressures while the exhaust valve is open (cylinder, runner) and
+        // while the intake valve is open (cylinder, intake runner).
+        double vPrev = -1, wClosed = 0, wEx = 0, wIn = 0;
+        double exPc = 0, exPr = 0, exN = 0, inPc = 0, inPr = 0, inN = 0;
+        void step(Engine *engine) {
+            t += dt;
+            CombustionChamber *ch = engine->getChamber(cyl);
+            const double di = ch->getLastTimestepIntakeFlow(), de = ch->getLastTimestepExhaustFlow();
+            if (di > 0) inPos += di; else inNeg -= di;
+            if (de > 0) exOut += de; else exBack -= de;
+            peakP = std::max(peakP, ch->m_system.pressure());
+            const int ci = ch->getPiston()->getCylinderIndex();
+            const bool exOpen = ch->getCylinderHead()->exhaustFlowRate(ci) > 0;
+            const bool inOpen = ch->getCylinderHead()->intakeFlowRate(ci) > 0;
+            const double vol = ch->getVolume(), pc = ch->m_system.pressure();
+            if (t >= tStart && t < tStart + 0.035) {
+                std::printf("TR %.6f ang %.2f V %.4e p %.0f T %.0f lit %d frac %.3f fs %.2f in %d ex %d adv %.1f pex %.0f pin %.0f Tex %.0f Tin %.0f nin %.3e\n",
+                    t, engine->getOutputCrankshaft()->getCycleAngle() * 180 / 3.14159265, vol, pc,
+                    ch->m_system.temperature(), ch->m_lit ? 1 : 0,
+                    ch->m_flameEvent.total_n > 0 ? ch->m_flameEvent.lit_n / ch->m_flameEvent.total_n : 0.0,
+                    ch->m_flameEvent.flameSpeed, inOpen ? 1 : 0, exOpen ? 1 : 0,
+                    engine->getIgnitionModule()->getTimingAdvance() * 180 / 3.14159265,
+                    ch->m_exhaustRunnerAndPrimary.pressure(), ch->m_intakeRunnerAndManifold.pressure(),
+                    ch->m_exhaustRunnerAndPrimary.temperature(), ch->m_intakeRunnerAndManifold.temperature(),
+                    ch->m_intakeRunnerAndManifold.n());
+            }
+            if (vPrev >= 0) {
+                const double w = pc * (vol - vPrev);
+                if (inOpen) wIn += w; else if (exOpen) wEx += w; else wClosed += w;
+            }
+            vPrev = vol;
+            if (exOpen && !inOpen) { exPc += pc; exPr += ch->m_exhaustRunnerAndPrimary.pressure(); exN += 1; }
+            if (inOpen) { inPc += pc; inPr += ch->m_intakeRunnerAndManifold.pressure(); inN += 1; }
+            const bool lit = ch->m_lit;
+            if (!lit && lastLit) {
+                lastPct = ch->m_flameEvent.percentageLit; lastEff = ch->m_flameEvent.efficiency;
+                lastPeak = peakP; lastAfr = ch->lastEventAfr();
+            }
+            if (lit && !lastLit) {
+                if (t >= tStart) {
+                    const GasSystem::Mix &m = ch->m_flameEvent.globalMix;
+                    const double sum = std::max(1e-12, m.p_fuel + m.p_o2 + m.p_inert);
+                    std::printf("WORK t=%.4f | closed %.1f J, exhaust stroke %.1f J, intake stroke %.1f J | exhaust open: cyl %.1f runner %.1f kPa | intake open: cyl %.1f runner %.1f kPa\n",
+                        t, wClosed, wEx, wIn, exPc / std::max(1.0, exN) / 1e3, exPr / std::max(1.0, exN) / 1e3,
+                        inPc / std::max(1.0, inN) / 1e3, inPr / std::max(1.0, inN) / 1e3);
+                    std::printf("CYL t=%.4f rpm=%.0f | intake in %.3f back %.3f | exhaust out %.3f back %.3f mmol | charge fuel %.3f o2 %.3f inert %.3f n=%.3f mmol | prev flame burnt %.2f eff %.2f peak %.1f bar afr %.1f\n",
+                        t, engine->getRpm(), 1000 * inPos, 1000 * inNeg, 1000 * exOut, 1000 * exBack,
+                        m.p_fuel / sum, m.p_o2 / sum, m.p_inert / sum, 1000 * ch->m_system.n(),
+                        lastPct, lastEff, lastPeak / 1e5, lastAfr);
+                }
+                inPos = inNeg = exOut = exBack = 0; peakP = 0;
+                wClosed = wEx = wIn = 0; exPc = exPr = exN = inPc = inPr = inN = 0;
+            }
+            lastLit = lit;
+        }
+    };
+
     struct Ctx {
         HarnessSimulator *sim = nullptr;
         Engine *engine = nullptr;
         FlowDump *dump = nullptr;
+        CylDebug *cyl = nullptr;
         double target = 0, setting = 0;
         double dynoSpeed = 0;  // rad/s, used when hold
         double clutchTarget = 1.0, clutch = 1.0, clutchRC = 0.001;
@@ -252,6 +323,7 @@ namespace {
         c.sim->startFixedFrame(dt);
         while (c.sim->simulateStep()) {
             if (c.dump != nullptr) c.dump->step(c.engine, c.setting);
+            if (c.cyl != nullptr) c.cyl->step(c.engine);
         }
         c.sim->endFrame();
         c.sim->renderAudioIfReady();
@@ -411,6 +483,13 @@ int main(int argc, char **argv) {
     if (argc > 3) c.recordAudio = true;
 
     c.pipeTap = std::getenv("ESPIPEWAV") != nullptr;
+    CylDebug cylDebug;
+    if (const char *cd = std::getenv("ESCYLDBG")) {
+        cylDebug.cyl = std::atoi(cd);
+        if (const char *comma = std::strchr(cd, ',')) cylDebug.tStart = std::atof(comma + 1);
+        cylDebug.dt = 1.0 / simFrequency;
+        c.cyl = &cylDebug;
+    }
     FlowDump flowDump;
     if (std::getenv("ESFLOWDUMP")) {
         if (!flowDump.open(std::getenv("ESFLOWDUMP"), engine, simFrequency)) {

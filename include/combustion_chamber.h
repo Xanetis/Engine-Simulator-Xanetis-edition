@@ -90,6 +90,12 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         double m_peakTemperature;
         double m_nBurntFuel;
 
+        // Intake reversion slug (with exhaust pipe feedback): gas pushed back from the cylinder
+        // into the intake runner stays near the valve and returns first, instead of heating
+        // the whole well-mixed runner (approximates plug flow in the runner).
+        double m_revN = 0;      // [mol]
+        double m_revE = 0;      // [J] its thermal energy
+
     protected:
         double calculateFrictionForce(double v) const;
         void updateCycleStates();
