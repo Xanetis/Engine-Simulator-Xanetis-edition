@@ -72,6 +72,18 @@ void PipeSolver::initialize(const Parameters &params) {
     m_lastMaxSpeed = maxSignalSpeed();
 }
 
+double PipeSolver::totalMass() const {
+    double m = 0;
+    for (const Segment &s : m_seg) for (int i = 2; i <= s.N + 1; ++i) m += s.Q[i].r * s.area * s.dx;
+    return m;
+}
+
+double PipeSolver::totalEnergy() const {
+    double e = 0;
+    for (const Segment &s : m_seg) for (int i = 2; i <= s.N + 1; ++i) e += s.Q[i].E * s.area * s.dx;
+    return e;
+}
+
 int PipeSolver::getCellCount() const {
     int n = 0;
     for (const Segment &s : m_seg) n += s.N;
@@ -305,12 +317,52 @@ void PipeSolver::junction(Segment &a, Segment &b) {
     b.leftSet = true;
 }
 
-double PipeSolver::step(double dt, double mdotIn, double hIn) {
+void PipeSolver::closedEnd(Segment &s, bool head) {
+    auto mirror = [](Prim w) { w.u = -w.u; return w; };
+    if (head) { s.W[1] = mirror(s.W[2]); s.W[0] = mirror(s.W[3]); }
+    else { s.W[s.N + 2] = mirror(s.W[s.N + 1]); s.W[s.N + 3] = mirror(s.W[s.N]); }
+}
+
+void PipeSolver::prepareAdvance() {
+    if (++m_sinceViscosity >= 2) { updateViscosity(); m_sinceViscosity = 0; }
+    if (m_lastMaxSpeed <= 0) m_lastMaxSpeed = maxSignalSpeed();
+}
+
+double PipeSolver::maxStableDt() const {
+    double minDx = m_seg.front().dx;
+    for (const Segment &s : m_seg) minDx = std::min(minDx, s.dx);
+    return m_params.cfl * minDx / std::max(1.0, m_lastMaxSpeed);
+}
+
+void PipeSolver::beginStep(double dt) {
     const size_t S = m_seg.size();
     for (Segment &s : m_seg) refreshPrimitives(s);
-    headBoundary(m_seg.front());
+    if (m_params.head != End::External) closedEnd(m_seg.front(), true);   // inlet and dead end: wall
     for (size_t k = 0; k + 1 < S; ++k) junction(m_seg[k], m_seg[k + 1]);
-    outletBoundary(m_seg.back(), dt);
+    if (m_params.tail == End::Outlet) outletBoundary(m_seg.back(), dt);
+    else if (m_params.tail == End::Closed) closedEnd(m_seg.back(), false);
+}
+
+PipeSolver::EndState PipeSolver::endState(bool head) const {
+    const Segment &s = head ? m_seg.front() : m_seg.back();
+    const int i = head ? 2 : s.N + 1;
+    const Prim &w = s.W[i];
+    return { w.r, w.p, head ? -w.u : w.u, s.C[i], s.area };
+}
+
+void PipeSolver::setEnd(bool head, const Prim &ghost, const Cons &flux) {
+    Segment &s = head ? m_seg.front() : m_seg.back();
+    if (head) { s.W[1] = ghost; s.W[0] = ghost; s.leftFlux = flux; s.leftSet = true; }
+    else { s.W[s.N + 2] = ghost; s.W[s.N + 3] = ghost; s.rightFlux = flux; s.rightSet = true; }
+}
+
+double PipeSolver::step(double dt, double mdotIn, double hIn) {
+    beginStep(dt);
+    return finishStep(dt, mdotIn, hIn);
+}
+
+double PipeSolver::finishStep(double dt, double mdotIn, double hIn) {
+    const size_t S = m_seg.size();
     for (Segment &s : m_seg) for (int i : { 0, 1, s.N + 2, s.N + 3 }) s.C[i] = soundSpeed(s.W[i]);
 
     const double g = m_gamma;
@@ -335,10 +387,11 @@ double PipeSolver::step(double dt, double mdotIn, double hIn) {
             if (s.WL[i].r <= 0 || s.WL[i].p <= 0 || s.WR[i].r <= 0 || s.WR[i].p <= 0) { s.WL[i] = w; s.WR[i] = w; }
         }
         for (int i = 1; i <= N + 1; ++i) s.F[i] = hllc(s.WR[i], s.WL[i + 1], s.C[i], s.C[i + 1]);
-        if (k == 0) s.F[1] = { 0, s.W[2].p, 0 };              // exact wall flux at the head
+        if (k == 0 && m_params.head != End::External) s.F[1] = { 0, s.W[2].p, 0 };   // wall flux at the head
         else if (s.leftSet) s.F[1] = s.leftFlux;
-        if (s.rightSet) s.F[N + 1] = s.rightFlux;
-        if (k + 1 == S) {
+        if (k + 1 == S && m_params.tail == End::Closed) s.F[N + 1] = { 0, s.W[N + 1].p, 0 };
+        else if (s.rightSet) s.F[N + 1] = s.rightFlux;
+        if (k + 1 == S && m_params.tail == End::Outlet) {
             const double rhoUp = (s.F[N + 1].r >= 0) ? s.W[N + 1].r : s.W[N + 2].r;
             volumeFlux = s.F[N + 1].r * s.area / rhoUp;
         }
@@ -353,6 +406,7 @@ double PipeSolver::step(double dt, double mdotIn, double hIn) {
     // Valve injection into the first cell; extraction from the head cells by mass,
     // at most half of their gas per step.
     Segment &h = m_seg.front();
+    if (m_params.head != End::Inlet) mdotIn = 0;
     if (mdotIn > 0) {
         const double v = h.area * h.dx;
         h.Q[2].r += mdotIn * dt / v;
@@ -417,11 +471,8 @@ double PipeSolver::step(double dt, double mdotIn, double hIn) {
 }
 
 double PipeSolver::advance(double dt, double mdotIn, double hIn) {
-    if (++m_sinceViscosity >= 2) { updateViscosity(); m_sinceViscosity = 0; }
-    if (m_lastMaxSpeed <= 0) m_lastMaxSpeed = maxSignalSpeed();
-    double minDx = m_seg.front().dx;
-    for (const Segment &s : m_seg) minDx = std::min(minDx, s.dx);
-    const double dtMax = m_params.cfl * minDx / m_lastMaxSpeed;
+    prepareAdvance();
+    const double dtMax = maxStableDt();
     const int n = std::max(1, (int)std::ceil(dt / dtMax));
     const double h = dt / n;
     double vol = 0;

@@ -38,6 +38,9 @@ class PipeSolver {
             double taper = 0.0;               // unused (kept for compatibility)
         };
 
+        // What a pipe end is connected to. External = set by a PipeNetwork node every step.
+        enum class End { Inlet, Outlet, Closed, External };
+
         struct Parameters {
             double length = 3.0;            // [m]
             double diameter = 0.0635;       // [m]
@@ -55,10 +58,15 @@ class PipeSolver {
             bool jetLoss = true;
             bool mcLimiter = true;
             std::vector<Section> sections;
+            End head = End::Inlet;          // the head end (x = 0)
+            End tail = End::Outlet;         // the far end (x = length)
         };
 
         struct Prim { double r, u, p; };
         struct Cons { double r, m, E; };
+
+        // State next to a pipe end, as seen from a node (velocity positive INTO the node).
+        struct EndState { double r, p, uIn, c, area; };
 
     public:
         PipeSolver();
@@ -70,6 +78,19 @@ class PipeSolver {
         // with specific enthalpy hIn [J/kg] entering the head end (mdotIn < 0 removes gas).
         // Returns the mean volume flux through the outlet over dt [m^3/s].
         double advance(double dt, double mdotIn, double hIn);
+
+        // Network stepping (PipeNetwork): prepareAdvance() once per advance, then per step
+        // beginStep() on every pipe, the nodes set External ends with setEnd(), then
+        // finishStep() returns the outlet volume flux [m^3/s] (0 if the tail is not an outlet).
+        void prepareAdvance();
+        double maxStableDt() const;          // CFL limit for the next step
+        void beginStep(double dt);
+        EndState endState(bool head) const;
+        // ghost: state at the end, velocity along the pipe (+ = toward the tail);
+        // flux: flux per area through the end face, along the pipe.
+        void setEnd(bool head, const Prim &ghost, const Cons &flux);
+        double finishStep(double dt, double mdotIn, double hIn);
+        double getEndArea(bool head) const { return head ? m_seg.front().area : m_seg.back().area; }
 
         double cp() const { return m_gamma * m_R / (m_gamma - 1); }
         int getCellCount() const;
@@ -90,6 +111,8 @@ class PipeSolver {
         void setCell(int i, const Prim &w);
         double getCellArea(int i) const;
         double ambientDensity() const { return m_pAmb / (287.0 * m_TAmb); }
+        double totalMass() const;
+        double totalEnergy() const;
 
     protected:
         struct Segment {
@@ -120,6 +143,7 @@ class PipeSolver {
         void junction(Segment &a, Segment &b);
         double maxSignalSpeed() const;
         double step(double dt, double mdotIn, double hIn);   // returns outlet volume flux
+        void closedEnd(Segment &s, bool head);
         bool locate(int i, int &segment, int &local) const;
 
     protected:
