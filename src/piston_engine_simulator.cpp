@@ -3,6 +3,7 @@
 #include "../include/constants.h"
 #include "../include/units.h"
 #include "../include/pipe_solver.h"
+#include "../include/pipe_network.h"
 
 #include <cmath>
 #include <cstdio>
@@ -242,6 +243,30 @@ void PistonEngineSimulator::placeAndInitialize() {
         if (m_engine->getExhaustSystem(i)->getAfterfire() > 0) m_afterfireEnabled = true;
         if (m_engine->getExhaustSystem(i)->hasPipe()) ++m_pipeCount;
     }
+
+    // Pipe networks (Xan & Claude): a primary pipe per cylinder for layouts 1 (N-1) and 2 (N-N),
+    // NA engines only for now. The primary is the header tube (primary_tube_length + the
+    // cylinder's primary_length); with feedback (pipe_physics 2) the lumped runner keeps only
+    // the port volume (the tube is now the pipe).
+    for (int e = 0; e < m_engine->getExhaustSystemCount(); ++e) {
+        ExhaustSystem *exhaust = m_engine->getExhaustSystem(e);
+        if (!exhaust->hasPipe() || exhaust->getPipeLayout() <= 0 || exhaust->getForcedInduction() != nullptr) continue;
+        std::vector<ExhaustSystem::CylinderLink> links;
+        for (int j = 0; j < m_engine->getCylinderCount(); ++j) {
+            CombustionChamber *chamber = m_engine->getChamber(j);
+            CylinderHead *head = chamber->getCylinderHead();
+            const int ci = chamber->getPiston()->getCylinderIndex();
+            if (head->getExhaustSystem(ci) != exhaust) continue;
+            const double area = head->getExhaustRunnerCrossSectionArea();
+            links.push_back({ j, exhaust->getPrimaryTubeLength() + head->getHeaderPrimaryLength(ci), area });
+            if (exhaust->pipeFeedback()) {
+                const double v = std::max(1e-6, head->getExhaustRunnerVolume());
+                chamber->m_exhaustRunnerAndPrimary.initialize(units::pressure(1.0, units::atm), v, units::celcius(25.0));
+                chamber->m_exhaustRunnerAndPrimary.setGeometry(v / area, std::sqrt(area), 1.0, 0.0);
+            }
+        }
+        exhaust->buildPipeNetwork(links);
+    }
 }
 
 void PistonEngineSimulator::placeCylinder(int i) {
@@ -359,7 +384,8 @@ void PistonEngineSimulator::simulateStep_() {
                 const double dn = chamber->getLastIterationExhaustFlow();
                 const GasSystem &src = (dn >= 0) ? chamber->m_system : chamber->m_exhaustRunnerAndPrimary;
                 const double molarMass = (src.n() > 0) ? src.mass() / src.n() : 0.029;
-                exhaust->pipeInject(dn * molarMass, src.temperature());
+                if (exhaust->hasNetwork()) exhaust->pipeInjectTo(exhaust->pipeInletFor(j), dn * molarMass, src.temperature());
+                else exhaust->pipeInject(dn * molarMass, src.temperature());
             }
             for (int j = 0; j < exhaustSystemCount; ++j) {
                 ExhaustSystem *exhaust = m_engine->getExhaustSystem(j);
@@ -451,8 +477,42 @@ namespace {
 }
 
 void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt) {
-    PipeSolver *pipe = exhaust->getPipe();
     const double M = units::AirMolecularMass;
+
+    if (exhaust->hasNetwork()) {
+        // Pipe network: every runner flows into the head of its own primary pipe (one source,
+        // one pipe end: the same implicit solve, no cross-talk at a shared point).
+        PipeNetwork *net = exhaust->getNetwork();
+        for (int j = 0; j < m_engine->getCylinderCount(); ++j) {
+            const int pi = exhaust->pipeInletFor(j);
+            if (pi < 0) continue;
+            CombustionChamber *chamber = m_engine->getChamber(j);
+            CylinderHead *head_ = chamber->getCylinderHead();
+            PipeSolver &pp = net->pipe(pi);
+            FlowSource src = makeSource(&chamber->m_exhaustRunnerAndPrimary, head_->getExhaustRunnerCrossSectionArea(), exhaust->getPrimaryFlowRate());
+            const PipeSolver::Prim hd = pp.cell(0);
+            const double Th = hd.p / (hd.r * pp.getGasConstant());
+            const double Z = std::sqrt(pp.getGamma() * hd.p / hd.r) / pp.getArea();
+            double pH;
+            const double total = solveFlowsInto(&src, 1, hd.p, Z, exhaust->getPipeLastInflowOf(pi), Th,
+                pp.getArea(), dt, pH,
+                [&](int, double dn) { exhaust->pipeInjectTo(pi, dn * M, (dn > 0) ? src.T : Th); });
+            exhaust->setPipeLastInflowOf(pi, total);
+            if (const char *dbgEnv = std::getenv("ESPIPEDBG")) {
+                static long long s_nstep = 0;
+                if (j == 0 && exhaust->getIndex() == 0) ++s_nstep;
+                const long long start = std::atoll(dbgEnv);
+                if (s_nstep >= start && s_nstep < start + 400 && s_nstep % 20 == 0 && exhaust->getIndex() == 0) {
+                    const PipeSolver::Prim tail = pp.cell(pp.getCellCount() - 1);
+                    std::printf("NETDBG %lld cyl%d runner P %.0f T %.0f | primary head p %.0f u %.1f, tail p %.0f u %.1f | flow %.4f kg/s | cells %d area %.2e\n",
+                        s_nstep, j, src.P, src.T, hd.p, hd.u, tail.p, tail.u, total, pp.getCellCount(), pp.getArea());
+                }
+            }
+        }
+        return;
+    }
+
+    PipeSolver *pipe = exhaust->getPipe();
 
     // Runners of this exhaust (state after this step's valve flow).
     FlowSource runners[64];

@@ -55,6 +55,10 @@ namespace es_script {
             addInput("pipe_resonator", &m_parameters.pipeResonator);
             addInput("pipe_turbulence", &m_parameters.pipeTurbulence);
             addInput("pipe_collector_volume", &m_parameters.pipeCollectorVolume);
+            addInput("pipe_layout", &m_parameters.pipeLayout);
+            addInput("pipe_balance_at", &m_parameters.pipeBalanceAt);
+            addInput("pipe_balance_diameter", &m_parameters.pipeBalanceDiameter);
+            addInput("pipe_balance_length", &m_parameters.pipeBalanceLength);
             addInput("impulse_response", &m_impulseResponse, InputTarget::Type::Object);
             addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 

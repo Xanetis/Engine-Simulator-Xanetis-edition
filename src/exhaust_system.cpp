@@ -2,6 +2,7 @@
 
 #include "../include/units.h"
 #include "../include/pipe_solver.h"
+#include "../include/pipe_network.h"
 #include "../include/forced_induction.h"
 
 #include <algorithm>
@@ -22,6 +23,7 @@ ExhaustSystem::ExhaustSystem() {
 
 ExhaustSystem::~ExhaustSystem() {
     delete m_pipe;
+    delete m_net;
 }
 
 void ExhaustSystem::initialize(const Parameters &params) {
@@ -101,6 +103,10 @@ void ExhaustSystem::initialize(const Parameters &params) {
         }
         m_pipe = new PipeSolver;
         m_pipe->initialize(pp);
+        m_pipeLayout = (int)std::lround(params.pipeLayout);
+        m_balanceAt = params.pipeBalanceAt;
+        m_balanceDiameter = (params.pipeBalanceDiameter > 0) ? params.pipeBalanceDiameter : 0.6 * pp.diameter;
+        m_balanceLength = params.pipeBalanceLength;
         m_pipeCoolKnee = params.pipeCoolKnee;
         m_pipeCoolEta = params.pipeCoolEta;
         m_pipeSourceLowpass = params.pipeSourceLowpass;
@@ -116,6 +122,8 @@ void ExhaustSystem::initialize(const Parameters &params) {
 void ExhaustSystem::destroy() {
     delete m_pipe;
     m_pipe = nullptr;
+    delete m_net;
+    m_net = nullptr;
 }
 
 void ExhaustSystem::pipeInject(double dm, double temperature) {
@@ -125,7 +133,148 @@ void ExhaustSystem::pipeInject(double dm, double temperature) {
     if (dm > 0) { m_pipeDmT += dm * T; m_pipeDmPos += dm; }
 }
 
+void ExhaustSystem::buildPipeNetwork(const std::vector<CylinderLink> &cylinders) {
+    if (m_pipe == nullptr || m_pipeLayout <= 0 || cylinders.empty()) return;
+    // The main pipe's parameters (diameter, sections, cell size, ...) from the single pipe.
+    PipeSolver::Parameters base = m_pipe->getParameters();
+    PipeNetwork *net = new PipeNetwork;
+    int maxChamber = 0;
+    for (const CylinderLink &c : cylinders) maxChamber = std::max(maxChamber, c.chamber);
+    m_netInletOfChamber.assign(maxChamber + 1, -1);
+
+    auto primary = [&](const CylinderLink &c) {
+        PipeSolver::Parameters p = base;
+        p.sections.clear();
+        p.length = std::max(0.1, c.primaryLength);
+        p.diameter = std::sqrt(4 * c.primaryArea / constants::pi);
+        p.head = PipeSolver::End::Inlet;
+        p.tail = PipeSolver::End::External;
+        return p;
+    };
+    auto shifted = [&](PipeSolver::Parameters p, double x0, double x1) {
+        // The part [x0, x1] of the main pipe, sections moved accordingly.
+        std::vector<PipeSolver::Section> secs;
+        for (PipeSolver::Section s : p.sections) {
+            if (s.x1 <= x0 || s.x0 >= x1) continue;
+            s.x0 = std::max(s.x0, x0) - x0; s.x1 = std::min(s.x1, x1) - x0;
+            secs.push_back(s);
+        }
+        p.sections = secs;
+        p.length = x1 - x0;
+        return p;
+    };
+
+    if (m_pipeLayout == 1) {
+        // N-1: primaries join the main pipe at one node.
+        const int node = net->addNode();
+        for (const CylinderLink &c : cylinders) {
+            const int i = net->addPipe(primary(c));
+            net->connect(node, i, false);
+            m_netInletOfChamber[c.chamber] = i;
+        }
+        PipeSolver::Parameters main = base;
+        main.head = PipeSolver::End::External; main.tail = PipeSolver::End::Outlet;
+        net->connect(node, net->addPipe(main), true);
+    }
+    else {
+        // N-N: per cylinder a primary and a main pipe with its own muffler and outlet; optional
+        // balance pipes between neighbouring main pipes at m_balanceAt.
+        const bool balance = m_balanceAt > 0.05 && m_balanceAt < base.length - 0.1 && cylinders.size() > 1;
+        std::vector<int> balanceNodes;
+        for (const CylinderLink &c : cylinders) {
+            const int head = net->addNode();
+            const int ip = net->addPipe(primary(c));
+            net->connect(head, ip, false);
+            m_netInletOfChamber[c.chamber] = ip;
+            if (balance) {
+                PipeSolver::Parameters a = shifted(base, 0, m_balanceAt), b = shifted(base, m_balanceAt, base.length);
+                a.head = PipeSolver::End::External; a.tail = PipeSolver::End::External;
+                b.head = PipeSolver::End::External; b.tail = PipeSolver::End::Outlet;
+                const int ia = net->addPipe(a), ib = net->addPipe(b);
+                const int mid = net->addNode();
+                net->connect(head, ia, true);
+                net->connect(mid, ia, false);
+                net->connect(mid, ib, true);
+                balanceNodes.push_back(mid);
+            }
+            else {
+                PipeSolver::Parameters m = base;
+                m.head = PipeSolver::End::External; m.tail = PipeSolver::End::Outlet;
+                net->connect(head, net->addPipe(m), true);
+            }
+        }
+        for (size_t k = 0; k + 1 < balanceNodes.size(); ++k) {
+            PipeSolver::Parameters bp = base;
+            bp.sections.clear();
+            bp.length = m_balanceLength;
+            bp.diameter = m_balanceDiameter;
+            bp.head = PipeSolver::End::External; bp.tail = PipeSolver::End::External;
+            const int ib = net->addPipe(bp);
+            net->connect(balanceNodes[k], ib, true);
+            net->connect(balanceNodes[k + 1], ib, false);
+        }
+    }
+    net->initialize();
+    const int np = net->getPipeCount();
+    m_netDm.assign(np, 0); m_netDmT.assign(np, 0); m_netDmPos.assign(np, 0);
+    m_netLastT.assign(np, 293.15); m_netLastInflow.assign(np, 0); m_netMdot.assign(np, 0); m_netH.assign(np, 0);
+    m_netTurb.assign(np, TurbState());
+    delete m_pipe;
+    m_pipe = nullptr;
+    m_net = net;
+}
+
+int ExhaustSystem::pipeInletFor(int chamber) const {
+    return (chamber >= 0 && chamber < (int)m_netInletOfChamber.size()) ? m_netInletOfChamber[chamber] : -1;
+}
+
+void ExhaustSystem::pipeInjectTo(int pipeIndex, double dm, double temperature) {
+    if (pipeIndex < 0) return;
+    double T = temperature;
+    if (T > m_pipeCoolKnee) T = m_pipeCoolKnee + (T - m_pipeCoolKnee) * m_pipeCoolEta;
+    m_netDm[pipeIndex] += dm;
+    if (dm > 0) { m_netDmT[pipeIndex] += dm * T; m_netDmPos[pipeIndex] += dm; }
+}
+
+double ExhaustSystem::turbulenceSample(TurbState &st, double dt) {
+    double g = 0;
+    for (int k = 0; k < 4; ++k) {
+        m_turbRng ^= m_turbRng << 13; m_turbRng ^= m_turbRng >> 7; m_turbRng ^= m_turbRng << 17;
+        g += (double)(m_turbRng >> 11) * (1.0 / 9007199254740992.0) - 0.5;
+    }
+    g *= std::sqrt(3.0);
+    const double aHp = 1.0 / (1.0 + 2 * constants::pi * 300.0 * dt);
+    const double hp = aHp * (st.hpY + g - st.hpX);
+    st.hpX = g; st.hpY = hp;
+    const double aLp = 1 - std::exp(-2 * constants::pi * 6000.0 * dt);
+    st.lpY += aLp * (hp - st.lpY);
+    const double norm = std::sqrt(0.5 / dt / (6000.0 - 300.0));
+    return std::max(-3.0, std::min(3.0, st.lpY * norm));
+}
+
+void ExhaustSystem::pipeStepNetwork(double dt) {
+    const double rate = 1 / dt;
+    const int np = m_net->getPipeCount();
+    const double cp = m_net->pipe(0).cp();
+    for (int i = 0; i < np; ++i) {
+        double x = m_netDm[i] * rate;
+        const double T = (m_netDmPos[i] > 0) ? m_netDmT[i] / m_netDmPos[i] : m_netLastT[i];
+        m_netLastT[i] = T;
+        m_netDm[i] = m_netDmT[i] = m_netDmPos[i] = 0;
+        if (m_pipeTurbulence * m_turbScale > 0 && x != 0) {
+            x += m_pipeTurbulence * m_turbScale * std::abs(x) * turbulenceSample(m_netTurb[i], dt);
+        }
+        m_netMdot[i] = x;
+        m_netH[i] = cp * T;
+    }
+    const double Q = m_net->advance(dt, m_netMdot.data(), m_netH.data());
+    m_pipeAudioP.push_back((float)(m_net->pipe(0).ambientDensity() * (Q - m_pipeLastQ) * rate / (4 * constants::pi)));
+    m_pipeAudioQ.push_back((float)Q);
+    m_pipeLastQ = Q;
+}
+
 void ExhaustSystem::pipeStep(double dt) {
+    if (m_net != nullptr) { pipeStepNetwork(dt); return; }
     if (m_pipe == nullptr) return;
     const double rate = 1 / dt;
     if (m_pipeLpRate != rate) {

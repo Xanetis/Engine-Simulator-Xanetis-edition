@@ -91,6 +91,7 @@ class PipeSolver {
         void setEnd(bool head, const Prim &ghost, const Cons &flux);
         double finishStep(double dt, double mdotIn, double hIn);
         double getEndArea(bool head) const { return head ? m_seg.front().area : m_seg.back().area; }
+        const Parameters &getParameters() const { return m_params; }
 
         double cp() const { return m_gamma * m_R / (m_gamma - 1); }
         int getCellCount() const;

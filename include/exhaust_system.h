@@ -11,6 +11,7 @@
 
 class ForcedInduction;
 class PipeSolver;
+class PipeNetwork;
 
 class ExhaustSystem : public Part {
     friend class Engine;
@@ -46,6 +47,14 @@ class ExhaustSystem : public Part {
             double pipeResonator = 0.0;         // 0..1: mid-pipe chamber
             double pipeTurbulence = 0.45;       // valve-jet turbulence on overrun: broadband flow fluctuation, x |mdot|
             double pipeCollectorVolume = 0.0;   // [m^3] NA only: merge volume between the runners and the pipe (0 = none)
+            // Pipe network layout (NA engines): 0 = all cylinders into one pipe head (original),
+            // 1 = N-1 (a primary pipe per cylinder, joined into the main pipe), 2 = N-N (a primary
+            // and a main pipe with its own muffler and outlet per cylinder), with an optional
+            // balance pipe between neighbouring pipes.
+            double pipeLayout = 0.0;
+            double pipeBalanceAt = 0.0;         // [m] from the head along the main pipes (0 = none)
+            double pipeBalanceDiameter = 0.0;   // [m] (0 = 0.6 x main pipe diameter)
+            double pipeBalanceLength = 0.15;    // [m]
         };
 
     public:
@@ -76,12 +85,24 @@ class ExhaustSystem : public Part {
         // cylinder on this exhaust, then pipeStep(). The pipe sound (pressure at 1 m from
         // the outlet, free field, and the outlet volume flux) is collected at the fluid
         // rate until takePipeAudio().
-        inline bool hasPipe() const { return m_pipe != nullptr; }
+        inline bool hasPipe() const { return m_pipe != nullptr || m_net != nullptr; }
+        inline bool hasNetwork() const { return m_net != nullptr; }
+        inline PipeNetwork *getNetwork() const { return m_net; }
+        inline int getPipeLayout() const { return m_pipeLayout; }
+
+        // Builds the pipe network (layout 1/2) once the cylinders are known: one primary pipe per
+        // cylinder (chamber index, primary length, primary cross-section area).
+        struct CylinderLink { int chamber; double primaryLength; double primaryArea; };
+        void buildPipeNetwork(const std::vector<CylinderLink> &cylinders);
+        int pipeInletFor(int chamber) const;
+        void pipeInjectTo(int pipeIndex, double dm, double temperature);
+        double getPipeLastInflowOf(int pipeIndex) const { return m_netLastInflow[pipeIndex]; }
+        void setPipeLastInflowOf(int pipeIndex, double mdot) { m_netLastInflow[pipeIndex] = mdot; }
         inline PipeSolver *getPipe() const { return m_pipe; }
         void pipeInject(double dm, double temperature);
         void pipeStep(double dt);
         void takePipeAudio(std::vector<float> &pressure, std::vector<float> &volumeFlux);
-        inline bool pipeFeedback() const { return m_pipe != nullptr && m_pipeFeedback; }
+        inline bool pipeFeedback() const { return (m_pipe != nullptr || m_net != nullptr) && m_pipeFeedback; }
         // 0..1, how much of pipe_turbulence applies now (set by the simulator: overrun only).
         inline void setPipeTurbulenceScale(double s) { m_turbScale = s; }
         // pipe_physics 2 with a turbocharger: the runners fill the turbine housing (the collector
@@ -130,6 +151,15 @@ class ExhaustSystem : public Part {
         ForcedInduction *m_forcedInduction = nullptr;
 
         PipeSolver *m_pipe = nullptr;
+        PipeNetwork *m_net = nullptr;
+        int m_pipeLayout = 0;
+        double m_balanceAt = 0, m_balanceDiameter = 0, m_balanceLength = 0.15;
+        std::vector<int> m_netInletOfChamber;
+        std::vector<double> m_netDm, m_netDmT, m_netDmPos, m_netLastT, m_netLastInflow, m_netMdot, m_netH;
+        struct TurbState { double hpX = 0, hpY = 0, lpY = 0; };
+        std::vector<TurbState> m_netTurb;
+        double turbulenceSample(TurbState &st, double dt);
+        void pipeStepNetwork(double dt);
         double m_pipeCoolKnee = 600.0, m_pipeCoolEta = 0.31, m_pipeSourceLowpass = 8000.0;
         double m_pipeDm = 0, m_pipeDmT = 0, m_pipeDmPos = 0, m_pipeLastT = 293.15;
         double m_pipeLastQ = 0;

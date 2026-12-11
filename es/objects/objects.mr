@@ -583,6 +583,10 @@ private node _exhaust_system => __engine_sim__exhaust_system {
     input pipe_resonator [float];
     input pipe_turbulence [float];
     input pipe_collector_volume [float];
+    input pipe_layout [float];
+    input pipe_balance_at [float];
+    input pipe_balance_diameter [float];
+    input pipe_balance_length [float];
     alias output __out [exhaust_system_channel];
 }
 
@@ -616,6 +620,12 @@ public node exhaust_system {
     input pipe_resonator: 0.0;    // 0..1 mid-pipe resonator chamber
     input pipe_turbulence: 0.45;  // valve-jet turbulence on overrun (closed throttle, falling rpm)
     input pipe_collector_volume: 0.0;   // NA, pipe_physics 2: merge volume between runners and pipe
+    // Pipe network (NA): 0 = all cylinders into one pipe, 1 = N-1 (primary pipe per cylinder into the
+    // main pipe), 2 = N-N (primary + own main pipe, muffler and outlet per cylinder; optional balance pipe).
+    input pipe_layout: 0.0;
+    input pipe_balance_at: 0.0;         // N-N: balance pipe this far from the head (0 = none)
+    input pipe_balance_diameter: 0.0;   // 0 = 0.6 x pipe diameter
+    input pipe_balance_length: 0.15 * units.m;
     alias output __out [_exhaust_system]:
         _exhaust_system(
             length: length,
@@ -642,7 +652,11 @@ public node exhaust_system {
             pipe_cat: pipe_cat,
             pipe_resonator: pipe_resonator,
             pipe_turbulence: pipe_turbulence,
-            pipe_collector_volume: pipe_collector_volume
+            pipe_collector_volume: pipe_collector_volume,
+            pipe_layout: pipe_layout,
+            pipe_balance_at: pipe_balance_at,
+            pipe_balance_diameter: pipe_balance_diameter,
+            pipe_balance_length: pipe_balance_length
         );
 }
 
@@ -795,6 +809,9 @@ public node exhaust_pipe {
     input physics_dx: 0.015 * units.m;
     input physics_source_lowpass: 8000.0;
     input physics_turbulence: 0.45;
+    input physics_layout: 0.0;          // 0 = one pipe, 1 = N-1 primaries, 2 = N-N (pipe per cylinder)
+    input physics_balance_at: 0.0;      // N-N: balance pipe position from the head (0 = none)
+    input physics_balance_diameter: 0.0;
     input physics_turbine_volume: 1.5 * units.L;   // with forced_induction: turbine housing + manifold
     // Sound colouring: by default computed from the geometry above (experimental);
     // pass a recorded one instead, e.g. impulse_response: ir_lib.minimal_muffling_01
@@ -840,7 +857,10 @@ public node exhaust_pipe {
             pipe_muffler: muffler,
             pipe_cat: cat,
             pipe_resonator: resonator,
-            pipe_turbulence: physics_turbulence
+            pipe_turbulence: physics_turbulence,
+            pipe_layout: physics_layout,
+            pipe_balance_at: physics_balance_at,
+            pipe_balance_diameter: physics_balance_diameter
         );
 }
 

@@ -41,6 +41,7 @@
 #include "../include/piston_engine_simulator.h"
 #include "../include/units.h"
 #include "../include/pipe_solver.h"
+#include "../include/pipe_network.h"
 #include "../scripting/include/compiler.h"
 
 #include <algorithm>
@@ -515,10 +516,9 @@ int main(int argc, char **argv) {
         writeWav(prefix + ".wav", pcm);
         long long steps = 0; int cells = 0;
         for (int i = 0; i < engine->getExhaustSystemCount(); ++i) {
-            if (engine->getExhaustSystem(i)->hasPipe()) {
-                steps += engine->getExhaustSystem(i)->getPipe()->getStepCount();
-                cells = engine->getExhaustSystem(i)->getPipe()->getCellCount();
-            }
+            ExhaustSystem *ex = engine->getExhaustSystem(i);
+            if (ex->hasNetwork()) { steps += ex->getNetwork()->getStepCount(); cells += ex->getNetwork()->getCellCount(); }
+            else if (ex->hasPipe()) { steps += ex->getPipe()->getStepCount(); cells += ex->getPipe()->getCellCount(); }
         }
         std::printf("pipe sound: %s.wav (%.1f s, fluid rate %.0f Hz, %lld pipe steps, %d cells, peak/rms ref %.2f Pa)\n",
             prefix.c_str(), p.size() / 44100.0, fin, steps, cells, ref);
