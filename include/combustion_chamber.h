@@ -104,6 +104,9 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         double m_heatLossPort = 0;
         // C5: peak cylinder pressure of the running / last cycle [Pa] (friction correlation).
         double m_cyclePeak = 0;
+        // C3 heat-transfer coefficients, refreshed every 4th fluid step.
+        unsigned m_heatStep = 0;
+        double m_hCyl = 0, m_hAPort = 0;
         double m_lastCyclePeak = 0;
         double m_revE = 0;      // [J] its thermal energy
 

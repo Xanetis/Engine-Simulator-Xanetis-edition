@@ -142,6 +142,9 @@ class GasSystem {
         static bool s_enthalpyFlow;
         static bool s_realThermo;
 
+        // Realistic thermo: cached temperature for (E_k / n, mix) (sqrt + blend per evaluation).
+        mutable double m_cacheE = -1, m_cacheO2 = -1, m_cacheFuel = -1, m_cacheT = 0;
+
         double m_chokedFlowLimit = 0;
         double m_chokedFlowFactorCached = 0;
 
@@ -320,7 +323,14 @@ inline double GasSystem::pressure() const {
 
 inline double GasSystem::temperature() const {
     if (n() == 0) return 0;
-    else if (s_realThermo) return realTemperature(kineticEnergy() / n(), m_state.mix);
+    else if (s_realThermo) {
+        const double e = kineticEnergy() / n();
+        if (e != m_cacheE || m_state.mix.p_o2 != m_cacheO2 || m_state.mix.p_fuel != m_cacheFuel) {
+            m_cacheE = e; m_cacheO2 = m_state.mix.p_o2; m_cacheFuel = m_state.mix.p_fuel;
+            m_cacheT = realTemperature(e, m_state.mix);
+        }
+        return m_cacheT;
+    }
     else return kineticEnergy() / (0.5 * m_degreesOfFreedom * n() * constants::R);
 }
 

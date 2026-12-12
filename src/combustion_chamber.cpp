@@ -290,8 +290,12 @@ void CombustionChamber::flow(double dt) {
             const Crankshaft *crank = m_piston->getRod()->getCrankshaft();
             const double Sp = (crank != nullptr && m_engine != nullptr)
                 ? 4 * crank->getThrow() * std::abs(m_engine->getRpm()) / 60 : 0.0;
-            const double h = 130.0 * std::pow(volume, -0.06) * std::pow(p / 1e5, 0.8)
-                * std::pow(T, -0.4) * std::pow(Sp + 1.4, 0.8);
+            // (Coefficient refreshed every 4th fluid step: it changes slowly, pow is costly.)
+            if ((m_heatStep++ & 3) == 0 || m_hCyl <= 0) {
+                m_hCyl = 130.0 * std::exp(-0.06 * std::log(volume) + 0.8 * std::log(p / 1e5)
+                    - 0.4 * std::log(T) + 0.8 * std::log(Sp + 1.4));
+            }
+            const double h = m_hCyl;
             const double area = cylinderHeight * constants::pi * m_head->getCylinderBank()->getBore()
                 + 2.3 * m_cylinderCrossSectionSurfaceArea;
             const double cv = constants::R * (GasSystem::thermoA(m_system.mix()) + GasSystem::thermoB(m_system.mix()) * T);
@@ -399,12 +403,15 @@ void CombustionChamber::flow(double dt) {
             const double headVolume = std::min(port.volume(), m_head->getExhaustRunnerVolume());
             const double tubeVolume = std::max(0.0, port.volume() - headVolume);
             const double mdot = std::abs(exhaustFlow) * units::AirMolecularMass / dt;
-            const double tr = T / 273.0;
-            const double mu = 1.716e-5 * std::pow(tr, 0.7), k = 0.0241 * std::pow(tr, 0.8);
-            const double Re = (mdot / A) * D / mu;
-            const double Re08 = std::pow(Re, 0.8);
-            const double hA = std::max(50.0, 0.258 * Re08 * k / D) * constants::pi * D * headVolume / A
-                + std::max(20.0, 0.0199 * Re08 * k / D) * constants::pi * D * tubeVolume / A;
+            if (((m_heatStep - 1) & 3) == 0 || m_hAPort <= 0) {
+                const double lt = std::log(T / 273.0);
+                const double mu = 1.716e-5 * std::exp(0.7 * lt), k = 0.0241 * std::exp(0.8 * lt);
+                const double Re = (mdot / A) * D / mu;
+                const double Re08 = (Re > 1) ? std::exp(0.8 * std::log(Re)) : 1.0;
+                m_hAPort = std::max(50.0, 0.258 * Re08 * k / D) * constants::pi * D * headVolume / A
+                    + std::max(20.0, 0.0199 * Re08 * k / D) * constants::pi * D * tubeVolume / A;
+            }
+            const double hA = m_hAPort;
             const double cv = constants::R * (GasSystem::thermoA(port.mix()) + GasSystem::thermoB(port.mix()) * T);
             double q = hA * (T - 500.0) * dt;
             const double qMax = 0.5 * std::abs(T - 500.0) * port.n() * cv;
