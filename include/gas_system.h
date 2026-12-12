@@ -75,8 +75,8 @@ class GasSystem {
         double outflowEnergyPerMol(double dn) const;
 
         // Realistic thermodynamics (C2, cylinder_model >= 1): c_v/R = A + B T, A and B blended
-        // between fresh charge and burned gas by the burned fraction x_b = 1 - 4 p_o2 - p_fuel
-        // (ATG air is 25% O2), e(T) = R (A T + B T^2 / 2) (zero at 0 K as in ATG), p = n R T / V,
+        // between fresh charge and burned gas by the burned fraction x_b = 1 - p_o2 / 0.21 - p_fuel
+        // (air is 21% O2 in this model), e(T) = R (A T + B T^2 / 2) (zero at 0 K as in ATG), p = n R T / V,
         // gamma = 1 + 1/(A + B T). The burned-gas curve is an effective one (some dissociation).
         static constexpr double ThermoA_fresh = 2.38, ThermoB_fresh = 4.1e-4;
         static constexpr double ThermoA_burned = 2.75, ThermoB_burned = 7.0e-4;
@@ -276,7 +276,7 @@ inline double GasSystem::mass() const {
 }
 
 inline double GasSystem::burnedFraction(const Mix &mix) {
-    const double xb = 1 - 4 * mix.p_o2 - mix.p_fuel;
+    const double xb = 1 - mix.p_o2 * (1.0 / 0.21) - mix.p_fuel;
     return (xb < 0) ? 0 : (xb > 1 ? 1 : xb);
 }
 

@@ -223,6 +223,9 @@ void CombustionChamber::ignite() {
             calculateFiringPressure(),
             units::pressure(160, units::psi));
 
+        m_lastCyclePeak = m_cyclePeak;
+        m_cyclePeak = 0;
+
         if (GasSystem::realThermo()) {
             // C4 (Xan & Claude): Wiebe burn, duration from the turbulent flame:
             // tau_b = K B / (u' + S_L) (S_L,ref / S_L)^0.3, u' = 0.5 mean piston speed, S_L at
@@ -271,6 +274,7 @@ void CombustionChamber::flow(double dt) {
     if (m_system.temperature() > m_peakTemperature) {
         m_peakTemperature = m_system.temperature();
     }
+    m_cyclePeak = std::max(m_cyclePeak, m_system.pressure());
 
     const double volume = getVolume();
     const double cylinderHeight = volume / m_cylinderCrossSectionSurfaceArea;
@@ -563,7 +567,24 @@ void CombustionChamber::apply(atg_scs::SystemState *system) {
     const double abs_v_s = std::fmin(std::abs(v_s), limit);
     const double attenuation = abs_v_s / limit;
 
-    const double F = calculateFrictionForce(v_s) * attenuation;
+    double F = calculateFrictionForce(v_s) * attenuation;
+    if (GasSystem::realThermo()) {
+        // C5 (Xan & Claude): whole-engine friction from a correlation of real engines,
+        // FMEP = 0.4 + 0.005 p_max + 0.09 Sp [bar, m/s], less what the crankshaft friction torque
+        // already takes, as a Coulomb force on the piston (work per cycle = FMEP Vd: the piston
+        // travels 4 strokes, so F0 = FMEP A / 4), smoothed near standstill.
+        const Crankshaft *crank = m_piston->getRod()->getCrankshaft();
+        const double thr = (crank != nullptr) ? crank->getThrow() : 0.0;
+        const double rpm = (m_engine != nullptr) ? std::abs(m_engine->getRpm()) : 0.0;
+        const double Sp = 4 * thr * rpm / 60;
+        const double pmax = std::max(m_lastCyclePeak, m_system.pressure()) / 1e5;
+        double fmep = 0.4 + 0.005 * pmax + 0.09 * Sp;        // [bar]
+        if (crank != nullptr && m_engine != nullptr && thr > 0) {
+            const double vdTotal = area * 2 * thr * m_engine->getCylinderCount();
+            fmep -= 4 * constants::pi * crank->getFrictionTorque() / vdTotal / 1e5;
+        }
+        F = std::max(0.0, fmep) * 1e5 * area / 4 * std::tanh(std::abs(v_s) / 0.1);
+    }
     const double F_fric = (v_s > 0)
         ? -F
         : F;

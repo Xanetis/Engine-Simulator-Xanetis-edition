@@ -102,6 +102,9 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         // Heat lost to the walls (C3, cylinder_model >= 1), cumulative [J]: cylinder, exhaust port.
         double m_heatLossCyl = 0;
         double m_heatLossPort = 0;
+        // C5: peak cylinder pressure of the running / last cycle [Pa] (friction correlation).
+        double m_cyclePeak = 0;
+        double m_lastCyclePeak = 0;
         double m_revE = 0;      // [J] its thermal energy
 
     protected:
