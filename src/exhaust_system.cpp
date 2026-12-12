@@ -128,7 +128,8 @@ void ExhaustSystem::destroy() {
 
 void ExhaustSystem::pipeInject(double dm, double temperature) {
     double T = temperature;
-    if (T > m_pipeCoolKnee) T = m_pipeCoolKnee + (T - m_pipeCoolKnee) * m_pipeCoolEta;
+    // (Port heat-loss stand-in for the ATG cylinder; the realistic model has real port losses.)
+    if (!GasSystem::realThermo() && T > m_pipeCoolKnee) T = m_pipeCoolKnee + (T - m_pipeCoolKnee) * m_pipeCoolEta;
     m_pipeDm += dm;
     if (dm > 0) { m_pipeDmT += dm * T; m_pipeDmPos += dm; }
 }
@@ -233,7 +234,7 @@ int ExhaustSystem::pipeInletFor(int chamber) const {
 void ExhaustSystem::pipeInjectTo(int pipeIndex, double dm, double temperature) {
     if (pipeIndex < 0) return;
     double T = temperature;
-    if (T > m_pipeCoolKnee) T = m_pipeCoolKnee + (T - m_pipeCoolKnee) * m_pipeCoolEta;
+    if (!GasSystem::realThermo() && T > m_pipeCoolKnee) T = m_pipeCoolKnee + (T - m_pipeCoolKnee) * m_pipeCoolEta;
     m_netDm[pipeIndex] += dm;
     if (dm > 0) { m_netDmT[pipeIndex] += dm * T; m_netDmPos[pipeIndex] += dm; }
 }

@@ -8,7 +8,9 @@
 #include "../include/exhaust_system.h"
 #include "../include/cylinder_bank.h"
 #include "../include/engine.h"
+#include "../include/crankshaft.h"
 
+#include <algorithm>
 #include <cmath>
 
 CombustionChamber::CombustionChamber() {
@@ -243,9 +245,30 @@ void CombustionChamber::flow(double dt) {
         cylinderHeight * constants::pi * m_head->getCylinderBank()->getBore()
         + m_cylinderCrossSectionSurfaceArea * 2;
 
-    const double dT = units::celcius(90.0) - m_system.temperature();
-
-    m_system.changeEnergy(dT * cylinderSurfaceArea * 100 * dt);
+    if (GasSystem::realThermo()) {
+        // C3 (Xan & Claude): Hohenberg wall heat transfer; head and piston with their shape
+        // count as 2.3 bore areas, walls at 450 K, mean piston speed from rpm and stroke.
+        const double T = m_system.temperature(), p = m_system.pressure();
+        if (T > 0 && p > 0 && volume > 0) {
+            const Crankshaft *crank = m_piston->getRod()->getCrankshaft();
+            const double Sp = (crank != nullptr && m_engine != nullptr)
+                ? 4 * crank->getThrow() * std::abs(m_engine->getRpm()) / 60 : 0.0;
+            const double h = 130.0 * std::pow(volume, -0.06) * std::pow(p / 1e5, 0.8)
+                * std::pow(T, -0.4) * std::pow(Sp + 1.4, 0.8);
+            const double area = cylinderHeight * constants::pi * m_head->getCylinderBank()->getBore()
+                + 2.3 * m_cylinderCrossSectionSurfaceArea;
+            const double cv = constants::R * (GasSystem::thermoA(m_system.mix()) + GasSystem::thermoB(m_system.mix()) * T);
+            double q = h * area * (T - 450.0) * dt;
+            const double qMax = 0.5 * std::abs(T - 450.0) * m_system.n() * cv;
+            q = std::max(-qMax, std::min(qMax, q));
+            m_system.changeEnergy(-q);
+            m_heatLossCyl += q;
+        }
+    }
+    else {
+        const double dT = units::celcius(90.0) - m_system.temperature();
+        m_system.changeEnergy(dT * cylinderSurfaceArea * 100 * dt);
+    }
     m_system.flow(m_piston->getBlowbyK(), dt, m_crankcasePressure, units::celcius(25.0));
 
     Intake *intake = m_head->getIntake(m_piston->getCylinderIndex());
@@ -325,6 +348,34 @@ void CombustionChamber::flow(double dt) {
     flowParams.system_0 = &m_system;
     flowParams.system_1 = &m_exhaustRunnerAndPrimary;
     const double exhaustFlow = GasSystem::flow(flowParams);
+
+    if (GasSystem::realThermo()) {
+        // C3: exhaust port heat loss with the valve flow of this step, walls at 500 K. The head
+        // port (its runner volume as a tube of the runner cross-section) has Nu = 0.258 Re^0.8;
+        // the rest of this volume (the primary tube when there is no pipe) fully developed
+        // pipe flow, Nu = 0.023 Re^0.8 Pr^0.4 (Pr ~ 0.7).
+        GasSystem &port = m_exhaustRunnerAndPrimary;
+        const double A = m_head->getExhaustRunnerCrossSectionArea();
+        const double T = port.temperature();
+        if (A > 0 && T > 0 && port.n() > 0) {
+            const double D = std::sqrt(4 * A / constants::pi);
+            const double headVolume = std::min(port.volume(), m_head->getExhaustRunnerVolume());
+            const double tubeVolume = std::max(0.0, port.volume() - headVolume);
+            const double mdot = std::abs(exhaustFlow) * units::AirMolecularMass / dt;
+            const double tr = T / 273.0;
+            const double mu = 1.716e-5 * std::pow(tr, 0.7), k = 0.0241 * std::pow(tr, 0.8);
+            const double Re = (mdot / A) * D / mu;
+            const double Re08 = std::pow(Re, 0.8);
+            const double hA = std::max(50.0, 0.258 * Re08 * k / D) * constants::pi * D * headVolume / A
+                + std::max(20.0, 0.0199 * Re08 * k / D) * constants::pi * D * tubeVolume / A;
+            const double cv = constants::R * (GasSystem::thermoA(port.mix()) + GasSystem::thermoB(port.mix()) * T);
+            double q = hA * (T - 500.0) * dt;
+            const double qMax = 0.5 * std::abs(T - 500.0) * port.n() * cv;
+            q = std::max(-qMax, std::min(qMax, q));
+            port.changeEnergy(-q);
+            m_heatLossPort += q;
+        }
+    }
 
     m_system.dissipateExcessVelocity();
     m_exhaustRunnerAndPrimary.dissipateExcessVelocity();

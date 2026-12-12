@@ -94,6 +94,9 @@ class CombustionChamber : public atg_scs::ForceGenerator {
         // into the intake runner stays near the valve and returns first, instead of heating
         // the whole well-mixed runner (approximates plug flow in the runner).
         double m_revN = 0;      // [mol]
+        // Heat lost to the walls (C3, cylinder_model >= 1), cumulative [J]: cylinder, exhaust port.
+        double m_heatLossCyl = 0;
+        double m_heatLossPort = 0;
         double m_revE = 0;      // [J] its thermal energy
 
     protected:

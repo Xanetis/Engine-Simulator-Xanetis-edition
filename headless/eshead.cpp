@@ -239,6 +239,7 @@ namespace {
         // while the intake valve is open (cylinder, intake runner).
         double vPrev = -1, wClosed = 0, wEx = 0, wIn = 0;
         double exPc = 0, exPr = 0, exN = 0, inPc = 0, inPr = 0, inN = 0;
+        double qCyl0 = 0, qPort0 = 0;
         void step(Engine *engine) {
             t += dt;
             CombustionChamber *ch = engine->getChamber(cyl);
@@ -277,9 +278,10 @@ namespace {
                 if (t >= tStart) {
                     const GasSystem::Mix &m = ch->m_flameEvent.globalMix;
                     const double sum = std::max(1e-12, m.p_fuel + m.p_o2 + m.p_inert);
-                    std::printf("WORK t=%.4f | closed %.1f J, exhaust stroke %.1f J, intake stroke %.1f J | exhaust open: cyl %.1f runner %.1f kPa | intake open: cyl %.1f runner %.1f kPa\n",
+                    std::printf("WORK t=%.4f | closed %.1f J, exhaust stroke %.1f J, intake stroke %.1f J | exhaust open: cyl %.1f runner %.1f kPa | intake open: cyl %.1f runner %.1f kPa | heat wall %.1f J port %.1f J\n",
                         t, wClosed, wEx, wIn, exPc / std::max(1.0, exN) / 1e3, exPr / std::max(1.0, exN) / 1e3,
-                        inPc / std::max(1.0, inN) / 1e3, inPr / std::max(1.0, inN) / 1e3);
+                        inPc / std::max(1.0, inN) / 1e3, inPr / std::max(1.0, inN) / 1e3,
+                        ch->m_heatLossCyl - qCyl0, ch->m_heatLossPort - qPort0);
                     std::printf("CYL t=%.4f rpm=%.0f | intake in %.3f back %.3f | exhaust out %.3f back %.3f mmol | charge fuel %.3f o2 %.3f inert %.3f n=%.3f mmol | prev flame burnt %.2f eff %.2f peak %.1f bar afr %.1f\n",
                         t, engine->getRpm(), 1000 * inPos, 1000 * inNeg, 1000 * exOut, 1000 * exBack,
                         m.p_fuel / sum, m.p_o2 / sum, m.p_inert / sum, 1000 * ch->m_system.n(),
@@ -287,6 +289,7 @@ namespace {
                 }
                 inPos = inNeg = exOut = exBack = 0; peakP = 0;
                 wClosed = wEx = wIn = 0; exPc = exPr = exN = inPc = inPr = inN = 0;
+                qCyl0 = ch->m_heatLossCyl; qPort0 = ch->m_heatLossPort;
             }
             lastLit = lit;
         }
