@@ -57,6 +57,9 @@
 #include <string>
 #include <vector>
 
+// Real-time study (ESPROF=1): wall time of the simulation steps and of audio rendering.
+static double g_profSim = 0, g_profAudio = 0, g_profSimTime = 0;
+
 namespace {
 
     class HarnessSimulator : public PistonEngineSimulator {
@@ -323,13 +326,19 @@ namespace {
         c.engine->setSpeedControl(c.setting);
         c.sim->m_dyno.m_rotationSpeed = c.dynoSpeed;
 
+        const auto tA = std::chrono::steady_clock::now();
         c.sim->startFixedFrame(dt);
         while (c.sim->simulateStep()) {
             if (c.dump != nullptr) c.dump->step(c.engine, c.setting);
             if (c.cyl != nullptr) c.cyl->step(c.engine);
         }
         c.sim->endFrame();
+        const auto tB = std::chrono::steady_clock::now();
         c.sim->renderAudioIfReady();
+        const auto tC = std::chrono::steady_clock::now();
+        g_profSim += std::chrono::duration<double>(tB - tA).count();
+        g_profAudio += std::chrono::duration<double>(tC - tB).count();
+        g_profSimTime += dt;
 
         if (c.pipeTap) {
             std::vector<float> p, q, sumP, sumQ;
@@ -486,6 +495,7 @@ int main(int argc, char **argv) {
     if (argc > 3) c.recordAudio = true;
 
     c.pipeTap = std::getenv("ESPIPEWAV") != nullptr;
+    PistonEngineSimulator::s_profOn = std::getenv("ESPROF") != nullptr;
     CylDebug cylDebug;
     if (const char *cd = std::getenv("ESCYLDBG")) {
         cylDebug.cyl = std::atoi(cd);
@@ -609,6 +619,17 @@ int main(int argc, char **argv) {
     if (c.recordAudio) {
         writeWav(argv[3], c.audio);
         std::printf("wrote %s (%.1f s)\n", argv[3], c.audio.size() / 44100.0);
+    }
+
+    if (PistonEngineSimulator::s_profOn && g_profSimTime > 0) {
+        const double *q = PistonEngineSimulator::s_prof;
+        const double sec = q[0] + q[1] + q[2] + q[3] + q[4] + q[5];
+        auto pc = [&](double v) { return 100.0 * v / g_profSimTime; };
+        std::printf("PROF (%% of one core for real time, %.1f s simulated): total sim %.0f%%, audio render %.0f%%\n",
+            g_profSimTime, pc(g_profSim), pc(g_profAudio));
+        std::printf("PROF   ignition+chamber update %.1f%%, ATG volumes %.1f%%, chamber flows %.1f%%, intake pipes %.1f%%, exhaust pipes %.1f%%, synthesizer feed %.1f%%, rest (rigid body, dyno, ...) %.1f%%\n",
+            pc(q[0]), pc(q[1]), pc(q[2]), pc(q[3]), pc(q[4]), pc(q[5]), pc(g_profSim - sec));
+        std::printf("PROF   of which: exhaust valve->pipe coupling %.1f%%, intake port<->pipe coupling %.1f%%\n", pc(q[6]), pc(q[7]));
     }
 
     sim.releaseSimulation();

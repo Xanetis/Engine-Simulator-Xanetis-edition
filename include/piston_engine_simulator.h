@@ -21,6 +21,12 @@
 
 class PistonEngineSimulator : public Simulator {
     public:
+        // Section timers for the real-time study (Xan & Claude, harness: ESPROF=1) [s]:
+        // 0 ignition + chamber update, 1 ATG exhaust/intake volumes, 2 chamber flows,
+        // 3 intake runner pipes, 4 exhaust pipes, 5 writeToSynthesizer; inside 3/4: 6 exhaust
+        // coupling, 7 intake coupling solve.
+        static bool s_profOn;
+        static double s_prof[8];
         PistonEngineSimulator();
         virtual ~PistonEngineSimulator() override;
 
@@ -47,6 +53,7 @@ class PistonEngineSimulator : public Simulator {
         
     protected:
         virtual void writeToSynthesizer() override;
+        void writeToSynthesizer_();
 
         // pipe_physics 2 (Xan & Claude): flow from every runner of this exhaust into the pipe
         // head, solved together against the pipe-end response p = p0 + (c/A)(mdot - mdot_prev).

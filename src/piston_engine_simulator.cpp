@@ -355,7 +355,24 @@ void PistonEngineSimulator::placeCylinder(int i) {
     piston->m_body.theta = bank->getAngle() + constants::pi;
 }
 
+bool PistonEngineSimulator::s_profOn = false;
+double PistonEngineSimulator::s_prof[8] = { 0 };
+
+namespace {
+    using ProfClock = std::chrono::steady_clock;
+    inline ProfClock::time_point profNow() {
+        return PistonEngineSimulator::s_profOn ? ProfClock::now() : ProfClock::time_point();
+    }
+    inline void profAdd(int i, ProfClock::time_point &t0) {
+        if (!PistonEngineSimulator::s_profOn) return;
+        const ProfClock::time_point t1 = ProfClock::now();
+        PistonEngineSimulator::s_prof[i] += std::chrono::duration<double>(t1 - t0).count();
+        t0 = t1;
+    }
+}
+
 void PistonEngineSimulator::simulateStep_() {
+    ProfClock::time_point prof = profNow();
     const double timestep = getTimestep();
     IgnitionModule *im = m_engine->getIgnitionModule();
     im->update(timestep);
@@ -373,6 +390,7 @@ void PistonEngineSimulator::simulateStep_() {
         m_engine->getChamber(i)->resetLastTimestepExhaustFlow();
         m_engine->getChamber(i)->resetLastTimestepIntakeFlow();
     }
+    profAdd(0, prof);
 
     m_engine->updateForcedInduction(timestep);
 
@@ -405,15 +423,18 @@ void PistonEngineSimulator::simulateStep_() {
             m_engine->getIntake(j)->process(fluidTimestep);
             m_engine->getIntake(j)->m_flowRate += m_engine->getIntake(j)->m_flow;
         }
+        profAdd(1, prof);
 
         for (int j = 0; j < cylinderCount; ++j) {
             m_engine->getChamber(j)->flow(fluidTimestep);
         }
+        profAdd(2, prof);
 
         for (int j = 0; j < intakeCount; ++j) {
             Intake *intake = m_engine->getIntake(j);
             if (intake->hasRunnerPipes()) coupleIntakeRunners(intake, fluidTimestep);
         }
+        profAdd(3, prof);
 
         // Pipe gas dynamics (Xan & Claude): feed each pipe with the gas that went through
         // its cylinders' exhaust valves during this fluid step, then advance it.
@@ -431,10 +452,15 @@ void PistonEngineSimulator::simulateStep_() {
             }
             for (int j = 0; j < exhaustSystemCount; ++j) {
                 ExhaustSystem *exhaust = m_engine->getExhaustSystem(j);
-                if (exhaust->pipeFeedback()) couplePipeRunners(exhaust, fluidTimestep);
+                if (exhaust->pipeFeedback()) {
+                    ProfClock::time_point pc = profNow();
+                    couplePipeRunners(exhaust, fluidTimestep);
+                    profAdd(6, pc);
+                }
                 exhaust->pipeStep(fluidTimestep);
             }
         }
+        profAdd(4, prof);
     }
 
     im->resetIgnitionEvents();
@@ -552,6 +578,7 @@ void PistonEngineSimulator::coupleIntakeRunners(Intake *intake, double dt) {
         const GasSystem::Mix portMix = port.mix();
         const double portT = src.T;
         double mIn = 0, pH = 0;
+        ProfClock::time_point pc = profNow();
         const double total = solveFlowsInto(&src, 1, hd.p, Z, intake->runnerLastInflow(j), Th, A, dt, pH,
             [&](int, double dn) {
                 mIn += dn * M;
@@ -559,6 +586,7 @@ void PistonEngineSimulator::coupleIntakeRunners(Intake *intake, double dt) {
                 else slugN = std::max(0.0, slugN + dn);
             }, &sinkMix);
         intake->runnerLastInflow(j) = total;
+        profAdd(7, pc);
 
         pp->setAmbient(plenum.pressure(), plenum.temperature());
         pp->advance(dt, mIn / dt, pp->cp() * portT);
@@ -739,6 +767,12 @@ void PistonEngineSimulator::destroy() {
 }
 
 void PistonEngineSimulator::writeToSynthesizer() {
+    ProfClock::time_point prof = profNow();
+    writeToSynthesizer_();
+    profAdd(5, prof);
+}
+
+void PistonEngineSimulator::writeToSynthesizer_() {
     const int exhaustSystemCount = m_engine->getExhaustSystemCount();
     for (int i = 0; i < exhaustSystemCount; ++i) {
         m_exhaustFlowStagingBuffer[i] = 0;
