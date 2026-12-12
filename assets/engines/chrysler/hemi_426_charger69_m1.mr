@@ -1,0 +1,516 @@
+// Chrysler 426 Street Hemi - 1969 Dodge Charger R/T - realistic cylinder model (cylinder_model 1)
+// Xan & Claude. Built on the Xan & Claude fork of Engine Simulator; the stock app will not compile it.
+// ATG-model versions: hemi_426_charger69.mr (recorded IR) and hemi_426_charger69_pipes.mr.
+//
+// Physics: cylinder_model 1 (enthalpy flow, c_v(T, burned fraction), Hohenberg + port heat loss,
+//   Wiebe burn with auto MBT, FMEP friction, 21% O2 air); exhaust physics 2, layout 1 (cast manifolds as
+//   4-into-1 per bank, dual 2.5" pipes); intake runners as 1D pipes (physics_runners 1).
+// Calibration (2026-12-12) against the real points (stock 1966 Street Hemi, engine dyno, stock
+//   manifolds): ~664 Nm @ 4000 (factory 490 lb-ft), 676 @ 4500, 654 @ 5000 (459 hp), ~592 @ 5950
+//   (494 hp); the factory rating is 425 hp @ 5000 (~605 Nm), so real data spread ~8%. Model (no
+//   muffler, as on the engine dyno): ~580-607 Nm @ 3500-4000, 594 @ 4500, 589 @ 5000, 522 @ 6000,
+//   455 PS - between the two sources.
+// Knobs [est]: head port 60 cc (the rest of the port is in the runner pipe), runner 13.8",
+//   head flow x1.15, 2 x 625 cfm AFB (k_carb 1250), idle plate 0.9958 (~1200 rpm, lumpy;
+//   a more closed plate stalls - big overlap).
+// Original header (pipes version):
+// Chrysler 426 Street Hemi - 1969 Dodge Charger R/T, 4-speed - "pipes" version
+// Xan & Claude. Same engine as hemi_426_charger69.mr, but the exhaust uses the
+// Xan & Claude fork features (2026-12-06):
+//   - exhaust sound from pipe geometry (exhaust_pipe) instead of the recorded
+//     default_0 IR: dual 2.5" pipes, ~4.3 m, 1969 has no catalytic converters,
+//     factory-ish mufflers opened up a little (muffler 0.45, between the
+//     "glasspacks" 0.25 and "factory 1969" 0.6 test renders), light ambience
+//   - rasp 0.25 (muffled system, so only a hint of crackle under load)
+//   - afterfire 0.4: carburettor big-block pops on overrun
+// Everything above the exhaust section is unchanged. NOT yet measured in the
+// harness (written in chat) - run a dyno sweep + pull before trusting numbers.
+// Original header:
+// Xan & Claude. Structure based on ATG's GM LS / Chevy 454 examples
+// (same 90-degree cross-plane V8 layout and firing order 1-8-4-3-6-5-7-2).
+//
+// Factory data: 426 cu in (6981 cc), bore 4.25" x stroke 3.75", rod 6.86",
+// CR 10.25:1, hemispherical chambers, valves 2.25" / 1.94",
+// solid-lifter cam (1968-69: 284 deg advertised, ~.48" lift),
+// two Carter AFB 4-barrels on an aluminium dual-plane intake,
+// 425 hp @ 5000 rpm, 490 lb-ft @ 4000 rpm (gross), cast iron manifolds,
+// dual exhaust. A833 4-speed: 2.44 1.77 1.34 1.00, Dana 60 3.54 (Track Pak).
+// Headless test of this file: ~500 lb-ft @ 4000, ~430 hp @ 5000-5500,
+// idle ~950 rpm.
+// Values marked [est] are estimates for the simulator, not factory data.
+
+import "engine_sim.mr"
+
+units units()
+constants constants()
+impulse_response_library ir_lib()
+label cycle(2 * 360 * units.deg)
+
+private node wires {
+    output wire1: ignition_wire();
+    output wire2: ignition_wire();
+    output wire3: ignition_wire();
+    output wire4: ignition_wire();
+    output wire5: ignition_wire();
+    output wire6: ignition_wire();
+    output wire7: ignition_wire();
+    output wire8: ignition_wire();
+}
+
+// Dual-point distributor, firing order 1-8-4-3-6-5-7-2
+private node hemi_distributor {
+    input wires;
+    input timing_curve;
+    input rev_limit: 6500 * units.rpm;
+    alias output __out:
+        ignition_module(
+            timing_curve: timing_curve,
+            rev_limit: rev_limit,
+            limiter_duration: 0.08 // no factory limiter: this stands in for valve float
+        )
+            .connect_wire(wires.wire1, (0.0 / 8.0) * cycle)
+            .connect_wire(wires.wire8, (1.0 / 8.0) * cycle)
+            .connect_wire(wires.wire4, (2.0 / 8.0) * cycle)
+            .connect_wire(wires.wire3, (3.0 / 8.0) * cycle)
+            .connect_wire(wires.wire6, (4.0 / 8.0) * cycle)
+            .connect_wire(wires.wire5, (5.0 / 8.0) * cycle)
+            .connect_wire(wires.wire7, (6.0 / 8.0) * cycle)
+            .connect_wire(wires.wire2, (7.0 / 8.0) * cycle);
+}
+
+// Single cam in the block; left bank = 1 3 5 7, right bank = 2 4 6 8
+private node hemi_camshaft {
+    input intake_lobe_profile;
+    input exhaust_lobe_profile;
+    input intake_lobe_center: 110 * units.deg;
+    input exhaust_lobe_center: 114 * units.deg;
+    input advance: 0 * units.deg;
+    input base_radius: 0.75 * units.inch;
+
+    output intake_cam_0: _intake_cam_0;
+    output exhaust_cam_0: _exhaust_cam_0;
+    output intake_cam_1: _intake_cam_1;
+    output exhaust_cam_1: _exhaust_cam_1;
+
+    camshaft_parameters params (
+        advance: advance,
+        base_radius: base_radius
+    )
+
+    camshaft _intake_cam_0(params, lobe_profile: intake_lobe_profile)
+    camshaft _exhaust_cam_0(params, lobe_profile: exhaust_lobe_profile)
+    camshaft _intake_cam_1(params, lobe_profile: intake_lobe_profile)
+    camshaft _exhaust_cam_1(params, lobe_profile: exhaust_lobe_profile)
+
+    label rot(90 * units.deg)
+    label rot360(360 * units.deg)
+
+    // 1 8 4 3 6 5 7 2
+    _exhaust_cam_0
+        .add_lobe(rot360 - exhaust_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 - exhaust_lobe_center + 3 * rot) // 3
+        .add_lobe(rot360 - exhaust_lobe_center + 5 * rot) // 5
+        .add_lobe(rot360 - exhaust_lobe_center + 6 * rot) // 7
+    _intake_cam_0
+        .add_lobe(rot360 + intake_lobe_center + 0 * rot) // 1
+        .add_lobe(rot360 + intake_lobe_center + 3 * rot) // 3
+        .add_lobe(rot360 + intake_lobe_center + 5 * rot) // 5
+        .add_lobe(rot360 + intake_lobe_center + 6 * rot) // 7
+
+    _exhaust_cam_1
+        .add_lobe(rot360 - exhaust_lobe_center + 7 * rot) // 2
+        .add_lobe(rot360 - exhaust_lobe_center + 2 * rot) // 4
+        .add_lobe(rot360 - exhaust_lobe_center + 4 * rot) // 6
+        .add_lobe(rot360 - exhaust_lobe_center + 1 * rot) // 8
+    _intake_cam_1
+        .add_lobe(rot360 + intake_lobe_center + 7 * rot) // 2
+        .add_lobe(rot360 + intake_lobe_center + 2 * rot) // 4
+        .add_lobe(rot360 + intake_lobe_center + 4 * rot) // 6
+        .add_lobe(rot360 + intake_lobe_center + 1 * rot) // 8
+}
+
+private node hemi_head {
+    input intake_camshaft;
+    input exhaust_camshaft;
+    // 872.6 cc per cylinder, CR 10.25:1 -> 872.6 / 9.25 = 94.3 cc
+    // (the real 170 cc hemi chamber is filled by a domed piston)
+    input chamber_volume: 94.3 * units.cc;
+    input intake_runner_volume: 60 * units.cc; // [est] huge hemi ports
+    input intake_runner_cross_section_area: 2.2 * units.inch * 2.2 * units.inch; // [est]
+    input exhaust_runner_volume: 110.0 * units.cc; // [est]
+    input exhaust_runner_cross_section_area: 1.8 * units.inch * 1.8 * units.inch; // [est]
+
+    input flow_attenuation: 1.15;
+    input lift_scale: 1.0;
+    input flip_display: false;
+    alias output __out: head;
+
+    // [est] stock cast iron hemi head, cfm @ 28 inH2O, 2.25" intake valve
+    function intake_flow(50 * units.thou)
+    intake_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 32 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 76 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 116 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 152 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 186 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 215 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 240 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 260 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 275 * flow_attenuation)
+        .add_flow_sample(500 * lift_scale, 285 * flow_attenuation)
+        .add_flow_sample(550 * lift_scale, 291 * flow_attenuation)
+        .add_flow_sample(600 * lift_scale, 294 * flow_attenuation)
+
+    // [est] 1.94" exhaust valve
+    function exhaust_flow(50 * units.thou)
+    exhaust_flow
+        .add_flow_sample(0 * lift_scale, 0 * flow_attenuation)
+        .add_flow_sample(50 * lift_scale, 26 * flow_attenuation)
+        .add_flow_sample(100 * lift_scale, 60 * flow_attenuation)
+        .add_flow_sample(150 * lift_scale, 94 * flow_attenuation)
+        .add_flow_sample(200 * lift_scale, 124 * flow_attenuation)
+        .add_flow_sample(250 * lift_scale, 150 * flow_attenuation)
+        .add_flow_sample(300 * lift_scale, 170 * flow_attenuation)
+        .add_flow_sample(350 * lift_scale, 186 * flow_attenuation)
+        .add_flow_sample(400 * lift_scale, 198 * flow_attenuation)
+        .add_flow_sample(450 * lift_scale, 207 * flow_attenuation)
+        .add_flow_sample(500 * lift_scale, 213 * flow_attenuation)
+        .add_flow_sample(550 * lift_scale, 217 * flow_attenuation)
+        .add_flow_sample(600 * lift_scale, 219 * flow_attenuation)
+
+    generic_cylinder_head head(
+        chamber_volume: chamber_volume,
+        intake_runner_volume: intake_runner_volume,
+        intake_runner_cross_section_area: intake_runner_cross_section_area,
+        exhaust_runner_volume: exhaust_runner_volume,
+        exhaust_runner_cross_section_area: exhaust_runner_cross_section_area,
+
+        intake_port_flow: intake_flow,
+        exhaust_port_flow: exhaust_flow,
+        valvetrain: standard_valvetrain(
+            intake_camshaft: intake_camshaft,
+            exhaust_camshaft: exhaust_camshaft
+        ),
+        flip_display: flip_display
+    )
+}
+
+public node chrysler_426_street_hemi {
+    alias output __out: engine;
+
+    engine engine(
+        name: "Chrysler 426 Street Hemi M1 [V8]",
+        starter_torque: 220 * units.lb_ft,
+        starter_speed: 180 * units.rpm,
+        redline: 6000 * units.rpm,
+        throttle_gamma: 1.5,
+        // carburetted, 1960s ignition: a bit of cycle-to-cycle randomness
+        fuel: fuel(
+            max_turbulence_effect: 3.0,
+            burning_efficiency_randomness: 0.5,
+            max_burning_efficiency: 1.0
+        ),
+        hf_gain: 0.01,
+        noise: 1.0,
+        jitter: 0.5,
+        simulation_frequency: 10000, cylinder_model: 1
+    )
+
+    wires wires()
+
+    label stroke(3.75 * units.inch)
+    label bore(4.25 * units.inch)
+    label rod_length(6.86 * units.inch)
+    label rod_mass(950 * units.g)              // [est] forged
+    label compression_height(1.985 * units.inch) // 10.72" deck - 1.875 - 6.86
+    label crank_mass(80 * units.lb)            // [est] forged steel
+    label flywheel_mass(34 * units.lb)         // [est] 4-speed flywheel
+    label flywheel_radius(7.5 * units.inch)
+
+    label crank_moment(
+        1.5 * disk_moment_of_inertia(mass: crank_mass, radius: stroke)
+    )
+    label flywheel_moment(
+        disk_moment_of_inertia(mass: flywheel_mass, radius: flywheel_radius)
+    )
+    label other_moment( // cam, timing chain, pulleys [est]
+        disk_moment_of_inertia(mass: 2 * units.kg, radius: 5.0 * units.cm)
+    )
+
+    label v_angle(90 * units.deg)
+    crankshaft c0(
+        throw: stroke / 2,
+        flywheel_mass: flywheel_mass,
+        mass: crank_mass,
+        friction_torque: 22.0 * units.lb_ft,
+        moment_of_inertia:
+            crank_moment + flywheel_moment + other_moment,
+        position_x: 0.0,
+        position_y: 0.0,
+        tdc: 90 * units.deg - (v_angle / 2.0)
+    )
+
+    // cross-plane crank, 1 8 4 3 6 5 7 2
+    rod_journal rj0(angle: 0 * units.deg)
+    rod_journal rj1(angle: -90 * units.deg)
+    rod_journal rj2(angle: -270 * units.deg)
+    rod_journal rj3(angle: 180 * units.deg)
+    c0
+        .add_rod_journal(rj0)
+        .add_rod_journal(rj1)
+        .add_rod_journal(rj2)
+        .add_rod_journal(rj3)
+
+    piston_parameters piston_params(
+        mass: 900 * units.g, // [est] forged domed piston + pin
+        compression_height: compression_height,
+        wrist_pin_position: 0.0,
+        displacement: 0.0
+    )
+
+    connecting_rod_parameters cr_params(
+        mass: rod_mass,
+        moment_of_inertia: rod_moment_of_inertia(
+            mass: rod_mass,
+            length: rod_length
+        ),
+        center_of_mass: 0.0,
+        length: rod_length
+    )
+
+    // Two Carter AFB 4-barrels, inline on a dual-plane aluminium manifold
+    intake intake(
+        plenum_volume: 3.0 * units.L,                 // [est]
+        plenum_cross_section_area: 120.0 * units.cm2, // [est]
+        intake_flow_rate: k_carb(1250),             // [est] 2 x AFB
+        runner_flow_rate: k_carb(320.0),              // [est]
+        runner_length: 13.8 * units.inch, physics_runners: 1,             // [est] dual-plane
+        idle_flow_rate: k_carb(0.0),
+        idle_throttle_plate_position: 0.9958, // ~920 rpm idle
+        velocity_decay: 0.5
+    )
+
+    // Cast iron manifolds, 2.5" dual exhaust, one pipe per bank (no crossover),
+    // no cats in 1969. Sound and outlet restriction follow the pipe geometry.
+    // Tweak: muffler 0 = straight pipes, 0.6 = factory; afterfire 0 = off.
+    exhaust_pipe exhaust0(physics: 2, physics_layout: 1, impulse_response: ir_lib.minimal_muffling_02, dry_mix: 0.0,             // left bank (1 3 5 7), slightly longer run
+        length: 4.3 * units.m,
+        diameter: 2.5 * units.inch,
+        muffler: 0.45,
+        cat: 0.0,
+        resonator: 0.0,
+        reverb: 0.15,
+        rasp: 0.25,
+        afterfire: 0.4,
+        audio_volume: 4.0,
+        primary_tube_length: 12.0 * units.inch,
+        primary_flow_rate: k_carb(250.0)    // [est] cast manifold
+    )
+    exhaust_pipe exhaust1(physics: 2, physics_layout: 1, impulse_response: ir_lib.minimal_muffling_02, dry_mix: 0.0,             // right bank (2 4 6 8)
+        length: 4.12 * units.m,
+        diameter: 2.5 * units.inch,
+        muffler: 0.45,
+        cat: 0.0,
+        resonator: 0.0,
+        reverb: 0.15,
+        rasp: 0.25,
+        afterfire: 0.4,
+        audio_volume: 4.0,
+        primary_tube_length: 12.0 * units.inch,
+        primary_flow_rate: k_carb(250.0)
+    )
+
+    cylinder_bank_parameters bank_params(
+        bore: bore,
+        deck_height: stroke / 2 + rod_length + compression_height
+    )
+
+    label spacing(4.8 * units.inch) // bore spacing
+
+    cylinder_bank b0(bank_params, angle: -v_angle / 2.0)
+    cylinder_bank b1(bank_params, angle: v_angle / 2.0)
+    b0
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.2)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj0,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire1,
+            sound_attenuation: 0.9,
+            primary_length: 3 * spacing
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.4)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj1,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire3,
+            sound_attenuation: 1.05,
+            primary_length: 2 * spacing
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.3)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj2,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire5,
+            sound_attenuation: 0.85,
+            primary_length: 1 * spacing
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.4)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj3,
+            intake: intake,
+            exhaust_system: exhaust0,
+            ignition_wire: wires.wire7,
+            sound_attenuation: 0.95,
+            primary_length: 0.5 * spacing
+        )
+        .set_cylinder_head(
+            hemi_head(
+                intake_camshaft: camshaft.intake_cam_0,
+                exhaust_camshaft: camshaft.exhaust_cam_0,
+                flip_display: false)
+        )
+    b1
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.2)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj0,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire2,
+            sound_attenuation: 0.95,
+            primary_length: 3 * spacing
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.3)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj1,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire4,
+            sound_attenuation: 1.1,
+            primary_length: 2 * spacing
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.5)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj2,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire6,
+            sound_attenuation: 0.8,
+            primary_length: 1 * spacing
+        )
+        .add_cylinder(
+            piston: piston(piston_params, blowby: k_28inH2O(0.3)),
+            connecting_rod: connecting_rod(cr_params),
+            rod_journal: rj3,
+            intake: intake,
+            exhaust_system: exhaust1,
+            ignition_wire: wires.wire8,
+            sound_attenuation: 0.9,
+            primary_length: 0.5 * spacing
+        )
+        .set_cylinder_head(
+            hemi_head(
+                intake_camshaft: camshaft.intake_cam_1,
+                exhaust_camshaft: camshaft.exhaust_cam_1,
+                flip_display: true)
+        )
+
+    engine
+        .add_cylinder_bank(b0)
+        .add_cylinder_bank(b1)
+
+    engine.add_crankshaft(c0)
+
+    // 284 deg advertised solid-lifter cam -> ~230 deg @ 0.050" [est]
+    harmonic_cam_lobe intake_lobe(
+        duration_at_50_thou: 230 * units.deg,
+        gamma: 0.8,
+        lift: 480 * units.thou,
+        steps: 100
+    )
+
+    harmonic_cam_lobe exhaust_lobe(
+        duration_at_50_thou: 230 * units.deg,
+        gamma: 0.8,
+        lift: 470 * units.thou,
+        steps: 100
+    )
+
+    hemi_camshaft camshaft(
+        intake_lobe_profile: intake_lobe,
+        exhaust_lobe_profile: exhaust_lobe,
+        intake_lobe_center: 108 * units.deg, // [est] LSA 110
+        exhaust_lobe_center: 112 * units.deg,
+        base_radius: 0.75 * units.inch
+    )
+
+    // 12.5 deg initial, mechanical advance all in by ~3000 rpm [est curve]
+    // NOTE: keep samples every 500 rpm - the curve is read with a 500 rpm
+    // triangle filter, so a gap wider than that reads as 0 deg advance.
+    function timing_curve(500 * units.rpm)
+    timing_curve
+        .add_sample(0 * units.rpm, 12.5 * units.deg)
+        .add_sample(500 * units.rpm, 12.5 * units.deg)
+        .add_sample(1000 * units.rpm, 14 * units.deg)
+        .add_sample(1500 * units.rpm, 20 * units.deg)
+        .add_sample(2000 * units.rpm, 26 * units.deg)
+        .add_sample(2500 * units.rpm, 31 * units.deg)
+        .add_sample(3000 * units.rpm, 34 * units.deg)
+        .add_sample(3500 * units.rpm, 35 * units.deg)
+        .add_sample(4000 * units.rpm, 35 * units.deg)
+        .add_sample(4500 * units.rpm, 35 * units.deg)
+        .add_sample(5000 * units.rpm, 35 * units.deg)
+        .add_sample(5500 * units.rpm, 35 * units.deg)
+        .add_sample(6000 * units.rpm, 35 * units.deg)
+        .add_sample(6500 * units.rpm, 35 * units.deg)
+        .add_sample(7000 * units.rpm, 35 * units.deg)
+
+    engine.add_ignition_module(
+        hemi_distributor(
+            wires: wires,
+            timing_curve: timing_curve,
+            rev_limit: 6500 * units.rpm
+        )
+    )
+}
+
+// 1969 Charger R/T Hemi: ~3,750 lb + driver, F70-14 tyres (~25.6" tall)
+private node charger_69_vehicle {
+    alias output __out:
+        vehicle(
+            mass: 1760 * units.kg,
+            drag_coefficient: 0.48,
+            cross_sectional_area: (76 * units.inch) * (50 * units.inch),
+            diff_ratio: 3.54,
+            tire_radius: 12.8 * units.inch,
+            rolling_resistance: 250 * units.N
+        );
+}
+
+// A833 4-speed (Hemi close ratio)
+private node a833_transmission {
+    alias output __out:
+        transmission(
+            max_clutch_torque: 700 * units.lb_ft
+        )
+        .add_gear(2.44)
+        .add_gear(1.77)
+        .add_gear(1.34)
+        .add_gear(1.00);
+}
+
+public node main {
+    set_engine(chrysler_426_street_hemi())
+    set_vehicle(charger_69_vehicle())
+    set_transmission(a833_transmission())
+}

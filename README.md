@@ -37,9 +37,19 @@ All credit for the simulator itself goes to AngeTheGreat. The original README is
   and renders WAV, also as separate engine / turbo stems.
 - Keyboard input from macro tools (AutoHotkey, Stream Deck) works.
 
+**Realistic cylinder model** (experimental, `engine(..., cylinder_model: 1)`, default 0 = ATG's model)
+- Gas moving between volumes carries enthalpy, specific heat depends on temperature and burned fraction,
+  Hohenberg wall heat transfer plus exhaust port losses, Wiebe combustion with a turbulent-flame duration and
+  cycle-to-cycle variation, automatic MBT spark timing, friction from an FMEP correlation, air at 21% O2.
+- ATG's model reaches realistic power through errors that cancel out (cold charge, ~120-140% filling, 1.4 gamma,
+  almost no heat loss, very late combustion, high friction); this one gets realistic cylinder pressures and
+  exhaust temperatures, which matters with the pipe gas dynamics below. Engine files need their own calibration
+  (included: `suzuki/gs500e_genowefa_m1.mr`, `chrysler/hemi_426_charger69_m1.mr`).
+
 **Engines included** (`assets/engines`): Nissan RB26DETT (stock twin turbo, Group A ~550 PS) and RB26 NA, Mitsubishi 4G63T
-Evo 6.5 Group A, Chrysler 426 Street Hemi (also with pipe exhaust), and "Zero", a fictional 13 000 rpm V8.
-Plus all original examples.
+Evo 6.5 Group A, Chrysler 426 Street Hemi (also with pipe exhaust), Suzuki GS500E "Genowefa", and "Zero", a
+fictional 13 000 rpm V8; GS500E and Hemi also in realistic-cylinder versions (`*_m1.mr`, calibrated against real
+dyno data, pipe exhaust and intake). Plus all original examples.
 
 ## Building (Windows)
 
@@ -123,12 +133,18 @@ expansion-chamber transmission loss). Enable it per exhaust:
 exhaust_pipe exhaust0(..., physics: 1)   // sound from the pipe, engine unchanged
 exhaust_pipe exhaust0(..., physics: 2)   // the pipe also replaces the collector: its waves act on the engine
 ```
-`physics: 2` with `forced_induction` adds a turbine housing, a turbine nozzle and a wastegate that opens only at
-full boost; `muffler`, `cat` and `resonator` become chambers/monolith sections in the pipe (joined by junctions
+`physics_layout: 1` gives every cylinder its own primary pipe joined in a collector (N-1, with the axial
+momentum of the jets: ejector effect), `physics_layout: 2` a separate pipe, muffler and outlet per cylinder (N-N),
+optionally with balance pipes (`physics_balance_at`, `physics_balance_diameter`). With the realistic cylinder
+model the intake runners can be 1D pipes too: `intake(..., physics_runners: 1)` (runner_length, runner_diameter;
+gives inertial ram tuning). `physics: 2` with `forced_induction` adds a turbine housing, a turbine nozzle and a
+wastegate that opens only at full boost; `muffler`, `cat` and `resonator` become chambers/monolith sections in the pipe (joined by junctions
 that keep mass and energy). `physics_turbulence` (default 0.45) adds valve-jet turbulence on overrun only (pedal
-released, rpm falling): without it a coasting engine whines with perfectly clean harmonics. Engines with very
-high rpm and long valve overlap (the included "Zero") can fall into a low-power state with `physics: 2`, because
-the cylinders of a bank meet in one point of the pipe (no primary pipes yet): use `physics: 1` for them. The pipe sound is not yet routed to the app's audio:
+released, rpm falling): without it a coasting engine whines with perfectly clean harmonics. With ATG's cylinder
+model, engines with very high rpm and long valve overlap (the included "Zero") show exaggerated wave tuning and a
+low-power state with `physics: 2` (ATG's very late combustion makes the exhaust pulses 3-5x too strong); the
+realistic cylinder model reduces it a lot. The pipes are expensive: a V8 with exhaust and intake pipes needs
+about six times real time on one core, so for now they are for rendering, not live use. The pipe sound is not yet routed to the app's audio:
 render it with the harness, `ESPIPEWAV=<prefix>` writes `<prefix>.wav`. Power with `physics: 2` differs from the
 default model by a few percent (turbo engines may need their boost curves recalibrated).
 
@@ -142,15 +158,18 @@ Commands: `ign`, `starter`, `throttle`, `throttlerc`, `gear`, `clutch`, `clutchr
 `upto <rpm> [max s]` / `downto <rpm> [max s]` (run until the engine reaches an rpm, e.g. shift points; see
 `headless/scenarios/pull_shift_rpm.txt`),
 `sweep <from> <to> <step> <settle>` (full-throttle dyno), `log`. Environment: `ESENGVOL=0` renders only the
-turbo layer, `ESTURBOVOL=0` only the engine (stems for mixing), `ESTRACE=1` prints a per-frame trace, `ESPIPEWAV=<prefix>` the gas-dynamics pipe sound.
+turbo layer, `ESTURBOVOL=0` only the engine (stems for mixing), `ESTRACE=1` prints a per-frame trace, `ESPIPEWAV=<prefix>` the gas-dynamics pipe sound,
+`ESCYLDBG=<cylinder>,<start s>` a per-cycle report of one cylinder (gas exchange, charge, work, heat loss) and a
+crank-angle trace.
 
 ## Limitations
 
 - Windows only, like the original.
 - The forced induction model is driven by curves, not compressor maps. By default exhaust acoustics are a 1D
   linear model plus rasp and afterfire as effects; the gas-dynamics pipe (above) is experimental and harness-only.
-- The simulator tends to overestimate naturally aspirated torque; some engines are calibrated to real figures
-  (explained in their headers).
+- ATG's cylinder model tends to overestimate naturally aspirated torque; some engines are calibrated to real
+  figures (explained in their headers). The realistic cylinder model is experimental: engines with big valve
+  overlap start slowly (3-4 s of cranking) and have a narrow idle window.
 - Engine scripts using the new nodes do not load in the original Engine Simulator.
 
 ## Credits and license

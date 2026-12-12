@@ -59,6 +59,21 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   `pipe_collector_volume` (NA): merge volume between runners and pipe (experimental; did not fix the Zero).
   Known open issue: high-overlap engines (Zero) show a bistable low-power state in pipe_physics 2 (cylinders of a
   bank meet in one pipe point; needs primary pipes = pipe network).
+- Pipe networks (`include/pipe_network.h`, `src/pipe_network.cpp`): pipes joined at N-way nodes (common-pressure
+  model; collector nodes = axial momentum balance), End types Inlet/Outlet/Closed/External, shared dt.
+  `ExhaustSystem::buildPipeNetwork` (layouts 1 = N-1, 2 = N-N + balance pipes); with feedback each runner is
+  coupled to the head of its own primary (`couplePipeRunners`).
+- Realistic cylinder model, `engine(cylinder_model: 1)` (`Engine::getCylinderModel`, switches set in
+  `PistonEngineSimulator::loadSimulation`): `GasSystem::s_enthalpyFlow` (transfers carry enthalpy; the source loses
+  E (1 - (1 - x)^g), g = h/e) and `s_realThermo` (c_v/R = A + B T blended fresh/burned by x_b = 1 - p_o2/0.21 -
+  p_fuel; p = nRT/V; cached T); `CombustionChamber`: Hohenberg + exhaust port heat loss, Wiebe burn
+  (`FlameEvent::burnTime/elapsed/xb`), FMEP friction in `apply()`, intake reversion slug; `IgnitionModule::
+  feedAutoAdvance` (auto MBT, CA50 = 8 deg); `Intake::process` 21% O2, lambda 0.87. Mode 0 must stay bit-identical
+  (check a GS500 dyno before/after: even reordering a multiplication in initialize() broke it once).
+- Intake runner pipes (cylinder_model 1): `intake(physics_runners: 1)`, pipes built in `loadSimulation`, coupled in
+  `PistonEngineSimulator::coupleIntakeRunners` (port <-> pipe head implicit, always pressure-dependent: a fixed
+  mass draw at a closed pipe end self-excites the quarter-wave mode; open end in the plenum via
+  `PipeSolver::setAmbient` + `takeOutletMass/Energy`).
 - Exhaust sound: presets and included engines use ATG's recorded IRs via `exhaust_pipe(impulse_response: ...)`.
   The geometry-computed IR (`pipe_impulse_response`, default of `exhaust_pipe` when no IR is given) is experimental:
   its pulse attack (~1.4 ms) and ring (~6 ms) are far shorter than recorded open exhausts (~10 ms / 35-60 ms),
@@ -79,6 +94,9 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   Env: `ESTRACE=1` (per-frame trace incl. boost/spool/charge temp/BOV), `ESAFTER=1` (exhaust heat, overrun, pop
   count), `ESENGVOL=0` / `ESTURBOVOL=0` (stems), `ESDUMPIR=<prefix>` (write generated IRs), `ESSIMFREQ=<Hz>` (override simulation_frequency), `ESFLOWDUMP=<prefix>` (per-step exhaust valve flow,
   gas states and valve data as float32 rows + JSON layout, input for an offline pipe solver).
+- `ESCYLDBG=<cyl>,<t0>`: per-cycle cylinder report (gas exchange, charge, work split, heat loss) + per-step
+  crank-angle trace (p, T, burn fraction, port p/T). Dyno sweeps of model-1 engines that may stall at idle: keep
+  the starter on until the dyno takes over (otherwise the dyno spins a dead engine backwards).
 - You cannot listen. Judge sound by measurement and say so: FFT band shares (20–200, 200–500, 500–1500,
   1500–5000, 5000–16000 Hz), spectral centroid, RMS in time windows, transient counts (2 ms envelope vs a
   60 ms median), and stems instead of file differences when the physics differs between variants. The final
