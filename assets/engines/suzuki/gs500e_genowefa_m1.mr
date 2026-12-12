@@ -167,7 +167,7 @@ public node suzuki_gs500e {
         hf_gain: 0.01,
         noise: 0.6,
         jitter: 0.25,
-        simulation_frequency: 20000, cylinder_model: 1
+        simulation_frequency: 10000, cylinder_model: 1   // 10 kHz: same sound and dyno as 20 kHz (A/B 2026-12-12), half the CPU
     )
 
     label stroke(56.6 * units.mm)
