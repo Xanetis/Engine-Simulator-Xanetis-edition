@@ -74,6 +74,19 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   `PistonEngineSimulator::coupleIntakeRunners` (port <-> pipe head implicit, always pressure-dependent: a fixed
   mass draw at a closed pipe end self-excites the quarter-wave mode; open end in the plenum via
   `PipeSolver::setAmbient` + `takeOutletMass/Energy`).
+- Real-time work (2d): pipe tasks = every exhaust with a pipe + intake runner groups (<= 4 cylinders), each with a
+  coupling phase and a pipe-step phase (`PistonEngineSimulator::pipeCouple/pipeAdvance`), run by `PipeWorkers`
+  (one thread per task by default, `ESPIPETHREADS`). Pipelined: the main thread waits only for the couplings; the
+  pipe step of fluid step n overlaps the valve flows of n+1 and the rigid-body step; `endFrame()` drains. Invariants:
+  threaded == serial bit for bit (check a full dyno sweep with ESPIPETHREADS=0 and default); a worker's pipe step
+  must not read anything the main thread writes meanwhile (hence `latchPipeTurbulenceScale`, the plenum state
+  recorded by `settleIntakePlenum` after `waitIntakeDone`); profiling counters only on the main thread.
+  `PipeSolver` AVX2 kernels (`reconstructAndFluxSimd`, `frictionSimd`) mirror the scalar code operation by
+  operation: `pipetest simdcheck` must report 0 differing cells. Network main pipes default to 3 cm cells
+  (`ESPIPEDXMAIN` overrides). Coupling solve: derivative-guided first bracket + Illinois, tolerance 1e-6 kg/s
+  (`ESCOUPLETOL`). `ESPROF=1` in eshead prints the breakdown. Model 1 starts primed (`Intake::carburettedMix`).
+- Harness WAV (third argument) is the synthesizer output (IR from the engine file driven by the exhaust port
+  pressure), NOT the pipe sound; the pipe sound comes only from `ESPIPEWAV` (not in the app yet).
 - Exhaust sound: presets and included engines use ATG's recorded IRs via `exhaust_pipe(impulse_response: ...)`.
   The geometry-computed IR (`pipe_impulse_response`, default of `exhaust_pipe` when no IR is given) is experimental:
   its pulse attack (~1.4 ms) and ring (~6 ms) are far shorter than recorded open exhausts (~10 ms / 35-60 ms),

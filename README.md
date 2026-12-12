@@ -143,9 +143,15 @@ that keep mass and energy). `physics_turbulence` (default 0.45) adds valve-jet t
 released, rpm falling): without it a coasting engine whines with perfectly clean harmonics. With ATG's cylinder
 model, engines with very high rpm and long valve overlap (the included "Zero") show exaggerated wave tuning and a
 low-power state with `physics: 2` (ATG's very late combustion makes the exhaust pulses 3-5x too strong); the
-realistic cylinder model reduces it a lot. The pipes are expensive: a V8 with exhaust and intake pipes needs
-about six times real time on one core, so for now they are for rendering, not live use. The pipe sound is not yet routed to the app's audio:
-render it with the harness, `ESPIPEWAV=<prefix>` writes `<prefix>.wav`. Power with `physics: 2` differs from the
+realistic cylinder model reduces it a lot.
+
+Performance: the pipe solver runs its hot loops with AVX2 (same results as the scalar fallback, bit for bit), the
+main pipes of a network use 3 cm cells (primaries 1.5 cm), and the pipes run on worker threads, pipelined with the
+cylinders' valve flows (results identical to a single-threaded run; `ESPIPETHREADS=<n>`, 0 = no threads). Main
+thread load for real time on a Ryzen 7 5800X3D: GS500E model 1 with its 2-1 pipe ~45% of a core, the 426 Hemi model 1
+with 4-1 exhaust and intake pipes ~102% (not quite real time yet). The pipe sound is not yet routed to the app's
+audio: render it with the harness, `ESPIPEWAV=<prefix>` writes `<prefix>.wav` (the WAV given as the third harness
+argument is the app's own synthesizer output). Power with `physics: 2` differs from the
 default model by a few percent (turbo engines may need their boost curves recalibrated).
 
 ### Headless rendering
@@ -160,7 +166,8 @@ Commands: `ign`, `starter`, `throttle`, `throttlerc`, `gear`, `clutch`, `clutchr
 `sweep <from> <to> <step> <settle>` (full-throttle dyno), `log`. Environment: `ESENGVOL=0` renders only the
 turbo layer, `ESTURBOVOL=0` only the engine (stems for mixing), `ESTRACE=1` prints a per-frame trace, `ESPIPEWAV=<prefix>` the gas-dynamics pipe sound,
 `ESCYLDBG=<cylinder>,<start s>` a per-cycle report of one cylinder (gas exchange, charge, work, heat loss) and a
-crank-angle trace.
+crank-angle trace, `ESPROF=1` where the time goes (share of a core per part of the step, per pipe worker),
+`ESPIPETHREADS=<n>` pipe worker threads.
 
 ## Limitations
 
@@ -168,8 +175,9 @@ crank-angle trace.
 - The forced induction model is driven by curves, not compressor maps. By default exhaust acoustics are a 1D
   linear model plus rasp and afterfire as effects; the gas-dynamics pipe (above) is experimental and harness-only.
 - ATG's cylinder model tends to overestimate naturally aspirated torque; some engines are calibrated to real
-  figures (explained in their headers). The realistic cylinder model is experimental: engines with big valve
-  overlap start slowly (3-4 s of cranking) and have a narrow idle window.
+  figures (explained in their headers). The realistic cylinder model is experimental: it starts primed (intake and
+  cylinders hold the carburetted mixture), engines with big valve overlap idle somewhat high (the Hemi ~1040 rpm,
+  real ~920), and on the GS500E the intake runner pipes are off for now (the engine stalls after a throttle blip).
 - Engine scripts using the new nodes do not load in the original Engine Simulator.
 
 ## Credits and license
