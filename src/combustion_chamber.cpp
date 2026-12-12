@@ -230,10 +230,11 @@ void CombustionChamber::ignite() {
             const Crankshaft *crank = m_piston->getRod()->getCrankshaft();
             const double rpm = (m_engine != nullptr) ? std::abs(m_engine->getRpm()) : 0.0;
             const double Sp = (crank != nullptr) ? 4 * crank->getThrow() * rpm / 60 : 0.0;
-            const double u = 0.5 * Sp;
+            const double u = 0.5 * (Sp + 1.4);     // + charge motion (as in Hohenberg)
             const double xr = GasSystem::burnedFraction(m_system.mix());
             const double SL0 = std::max(0.05, m_fuel->laminarBurningVelocity(afr, m_system.temperature(), m_system.pressure()));
-            const double SL = std::max(0.02, SL0 * (1 - 2.06 * std::pow(xr, 0.77)));
+            // Metghalchi-Keck holds to x_r ~ 0.3; floor at 15% beyond.
+            const double SL = SL0 * std::max(0.15, 1 - 2.06 * std::pow(xr, 0.77));
             const double bore = m_head->getCylinderBank()->getBore();
             double tau = 0.14 * bore / (u + SL) * std::pow(0.8 / SL, 0.3);
             // Cycle-to-cycle variation, more with residual gas.
