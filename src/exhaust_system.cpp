@@ -139,9 +139,11 @@ void ExhaustSystem::buildPipeNetwork(const std::vector<CylinderLink> &cylinders)
     if (m_pipe == nullptr || m_pipeLayout <= 0 || cylinders.empty()) return;
     // The main pipe's parameters (diameter, sections, cell size, ...) from the single pipe.
     PipeSolver::Parameters base = m_pipe->getParameters();
-    // Main pipes (after the collector / per cylinder) may use coarser cells than the primaries
-    // (test switch ESPIPEDXMAIN=<m>, real-time study R3).
+    // Main pipes (after the collector / per cylinder) use 3 cm cells, the primaries keep the finer
+    // ones (real-time study R3, 2026-12-12: ~15% less CPU for a V8; the pipe sound loses some
+    // energy above ~2 kHz in the measurement, not heard in the A/B). ESPIPEDXMAIN=<m> overrides.
     PipeSolver::Parameters mainBase = base;
+    mainBase.dx = std::max(base.dx, 0.03);
     if (const char *dxm = std::getenv("ESPIPEDXMAIN")) mainBase.dx = std::max(0.005, std::atof(dxm));
     PipeNetwork *net = new PipeNetwork;
     int maxChamber = 0;
