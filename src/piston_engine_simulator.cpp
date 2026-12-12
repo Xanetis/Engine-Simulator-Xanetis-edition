@@ -198,6 +198,12 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
 
     placeAndInitialize();
     initializeSynthesizer();
+
+    m_cylinderSubsteps = 1;
+    if (const char *k = std::getenv("ESCYLSUB")) {
+        const int v = std::atoi(k);
+        if (v > 1 && m_fluidSimulationSteps % v == 0) m_cylinderSubsteps = v;
+    }
 }
 
 double PistonEngineSimulator::getAverageOutputSignal() const {
@@ -610,8 +616,11 @@ void PistonEngineSimulator::simulateStep_() {
         }
         profAdd(1, prof);
 
-        for (int j = 0; j < cylinderCount; ++j) {
-            m_engine->getChamber(j)->flow(fluidTimestep);
+        // Experiment (ESCYLSUB=k): valve flows only every k-th fluid step, with k times the step.
+        if ((i + 1) % m_cylinderSubsteps == 0) {
+            for (int j = 0; j < cylinderCount; ++j) {
+                m_engine->getChamber(j)->flow(fluidTimestep * m_cylinderSubsteps);
+            }
         }
         profAdd(2, prof);
 

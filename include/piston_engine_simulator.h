@@ -105,6 +105,7 @@ class PistonEngineSimulator : public Simulator {
         bool m_afterfireEnabled = false;
 
         int m_fluidSimulationSteps;
+        int m_cylinderSubsteps = 1;   // valve flows every k-th fluid step (experiment, ESCYLSUB)
         int m_pipeCount = 0;   // exhaust systems with pipe gas dynamics (Xan & Claude)
         double m_pipeLastRpm = 0, m_pipeRpmRate = 0, m_pipeOverrun = 0;
         std::vector<PipeTask> m_pipeTasks;
