@@ -630,6 +630,8 @@ int main(int argc, char **argv) {
         std::printf("PROF   ignition+chamber update %.1f%%, ATG volumes %.1f%%, chamber flows %.1f%%, intake pipes %.1f%%, exhaust pipes %.1f%%, synthesizer feed %.1f%%, rest (rigid body, dyno, ...) %.1f%%\n",
             pc(q[0]), pc(q[1]), pc(q[2]), pc(q[3]), pc(q[4]), pc(q[5]), pc(g_profSim - sec));
         std::printf("PROF   of which: exhaust valve->pipe coupling %.1f%%, intake port<->pipe coupling %.1f%%\n", pc(q[6]), pc(q[7]));
+        std::printf("PROF   coupling solves %lld, flow evaluations per solve %.1f\n", PistonEngineSimulator::s_profSolves,
+            PistonEngineSimulator::s_profSolves > 0 ? (double)PistonEngineSimulator::s_profEvals / PistonEngineSimulator::s_profSolves : 0.0);
     }
 
     sim.releaseSimulation();

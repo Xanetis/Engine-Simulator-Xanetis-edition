@@ -356,9 +356,16 @@ void PistonEngineSimulator::placeCylinder(int i) {
 }
 
 bool PistonEngineSimulator::s_profOn = false;
+long long PistonEngineSimulator::s_profSolves = 0, PistonEngineSimulator::s_profEvals = 0;
 double PistonEngineSimulator::s_prof[8] = { 0 };
 
 namespace {
+    // ESPIPEDBG read once (getenv scans the environment; it was called per cylinder per fluid step).
+    const char *pipeDebugEnv() {
+        static const char *s_env = std::getenv("ESPIPEDBG");
+        return s_env;
+    }
+
     using ProfClock = std::chrono::steady_clock;
     inline ProfClock::time_point profNow() {
         return PistonEngineSimulator::s_profOn ? ProfClock::now() : ProfClock::time_point();
@@ -490,7 +497,8 @@ namespace {
             }
             return sum;
         };
-        auto g = [&](double mm) { return totalFlow(std::max(1000.0, p0 + Z * (mm - mRef))) - mm; };
+        auto g = [&](double mm) { ++PistonEngineSimulator::s_profEvals; return totalFlow(std::max(1000.0, p0 + Z * (mm - mRef))) - mm; };
+        ++PistonEngineSimulator::s_profSolves;
         double a = mRef, ga = g(a);
         double step = std::max(1e-3, std::abs(ga));
         double b = a + ((ga > 0) ? step : -step), gb = g(b);
@@ -515,9 +523,16 @@ namespace {
         exhaustMix.p_fuel = 0;
         exhaustMix.p_inert = 1.0;
         exhaustMix.p_o2 = 0.0;
-        GasSystem sink;
-        sink.initialize(pSolved, units::volume(1000.0, units::m3), sinkT, (sinkMix != nullptr) ? *sinkMix : exhaustMix);
-        sink.setGeometry(units::distance(10.0, units::m), units::distance(10.0, units::m), 1.0, 0.0);
+        // A large reservoir at the solved pressure; built once per thread, then only reset
+        // (initialize() recomputes the choked-flow constants with pow).
+        thread_local GasSystem sink;
+        thread_local bool sinkReady = false;
+        if (!sinkReady) {
+            sink.initialize(pSolved, units::volume(1000.0, units::m3), sinkT, exhaustMix);
+            sink.setGeometry(units::distance(10.0, units::m), units::distance(10.0, units::m), 1.0, 0.0);
+            sinkReady = true;
+        }
+        sink.reset(pSolved, sinkT, (sinkMix != nullptr) ? *sinkMix : exhaustMix);
 
         double total = 0;
         for (int i = 0; i < n; ++i) {
@@ -626,7 +641,7 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
                 pp.getArea(), dt, pH,
                 [&](int, double dn) { exhaust->pipeInjectTo(pi, dn * M, (dn > 0) ? src.T : Th); });
             exhaust->setPipeLastInflowOf(pi, total);
-            if (const char *dbgEnv = std::getenv("ESPIPEDBG")) {
+            if (const char *dbgEnv = pipeDebugEnv()) {
                 static long long s_nstep = 0;
                 if (j == 0 && exhaust->getIndex() == 0) ++s_nstep;
                 const long long start = std::atoll(dbgEnv);
@@ -706,7 +721,7 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
     exhaust->setPipeLastInflow(total);
     if (exhaust->pipeTurbine() && ns > 0) exhaust->updateTurbine(source[0].P - pHead, dt);
 
-    if (const char *dbgEnv = std::getenv("ESPIPEDBG")) {
+    if (const char *dbgEnv = pipeDebugEnv()) {
         // Debug (Xan & Claude): ESPIPEDBG=<first fluid step> prints every 10th step for 2000 steps.
         static long long s_step = 0;
         const long long start = std::atoll(dbgEnv);

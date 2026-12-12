@@ -27,6 +27,7 @@ class PistonEngineSimulator : public Simulator {
         // coupling, 7 intake coupling solve.
         static bool s_profOn;
         static double s_prof[8];
+        static long long s_profSolves, s_profEvals;   // implicit coupling solves / flow evaluations
         PistonEngineSimulator();
         virtual ~PistonEngineSimulator() override;
 
