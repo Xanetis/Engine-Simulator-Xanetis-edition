@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -366,7 +367,7 @@ void PistonEngineSimulator::placeCylinder(int i) {
 
 bool PistonEngineSimulator::s_profOn = false;
 long long PistonEngineSimulator::s_profSolves = 0, PistonEngineSimulator::s_profEvals = 0;
-double PistonEngineSimulator::s_prof[8] = { 0 };
+double PistonEngineSimulator::s_prof[10] = { 0 };
 
 namespace {
     thread_local bool t_pipeWorker = false;   // profiling counters are main-thread only
@@ -684,36 +685,81 @@ namespace {
         const GasSystem::Mix *sinkMix = nullptr)
     {
         const double M = units::AirMolecularMass;
-        auto totalFlow = [&](double p) {
-            double sum = 0;
+        const bool count = PistonEngineSimulator::s_profOn && !t_pipeWorker;
+        ProfClock::time_point psolve = profNow();
+        // Total mass flow into the sink at sink pressure p and its derivative d/dp (orifice law of
+        // GasSystem::flowRate, both directions, choked or not; the derivative reuses its power).
+        const double R = constants::R;
+        auto flowD = [&](double p, double &dFdp) {
+            double sum = 0, dsum = 0;
             for (int i = 0; i < n; ++i) {
                 const FlowSource &r = src[i];
-                sum += GasSystem::flowRate(r.k, r.P, p, r.T, sinkT, r.hcr, r.chokeLimit, r.chokeRate) * M;
+                if (r.k == 0) continue;
+                const double g = r.hcr, cst = std::sqrt(2 * g / (g - 1));
+                if (r.P > p) {                                  // source upstream
+                    const double ratio = p / r.P, kT = r.k / std::sqrt(R * r.T);
+                    if (ratio <= r.chokeLimit) { sum += kT * r.chokeRate * r.P; continue; }
+                    const double s = std::pow(ratio, 1 / g), phi = std::fmax(s * (s - ratio), 0.0), rp = std::sqrt(phi);
+                    sum += kT * r.P * cst * rp;
+                    if (rp > 0) dsum += kT * cst * ((2 / g) * s * s / ratio - (1 + 1 / g) * s) / (2 * rp);
+                }
+                else {                                          // sink upstream: flow back into the source
+                    const double ratio = r.P / p, kT = r.k / std::sqrt(R * sinkT);
+                    if (ratio <= r.chokeLimit) { sum -= kT * r.chokeRate * p; dsum -= kT * r.chokeRate; continue; }
+                    const double s = std::pow(ratio, 1 / g), phi = std::fmax(s * (s - ratio), 0.0), rp = std::sqrt(phi);
+                    sum -= kT * p * cst * rp;
+                    if (rp > 0) dsum -= kT * cst * (rp - ratio * ((2 / g) * s * s / ratio - (1 + 1 / g) * s) / (2 * rp));
+                }
             }
-            return sum;
+            dFdp = dsum * M;
+            return sum * M;
         };
-        const bool count = PistonEngineSimulator::s_profOn && !t_pipeWorker;
-        auto g = [&](double mm) { if (count) ++PistonEngineSimulator::s_profEvals; return totalFlow(std::max(1000.0, p0 + Z * (mm - mRef))) - mm; };
+        // g(m) = F(p0 + Z (m - mRef)) - m is strictly decreasing (dF/dp <= 0, slope <= -1). The
+        // orifice law is a square root near equal pressures, where Newton overshoots and crawls,
+        // so the derivative is used only for the first step (a bracket around the root, slightly
+        // overshot), then Illinois as before.
+        auto g = [&](double mm, double &dg) {
+            if (count) ++PistonEngineSimulator::s_profEvals;
+            const double pr = p0 + Z * (mm - mRef);
+            const double p = std::max(1000.0, pr);
+            double dF;
+            const double F = flowD(p, dF);
+            dg = ((pr > 1000.0) ? dF * Z : 0.0) - 1.0;
+            return F - mm;
+        };
+        // Tolerance on the mass flow: the gas is then moved with the exact orifice law at the solved
+        // pressure, so this only sets how well the pipe-end pressure matches (1e-6 kg/s over a
+        // fluid step is ~1e-11 kg).
+        static const double tolA = std::getenv("ESCOUPLETOL") ? std::atof(std::getenv("ESCOUPLETOL")) : 1e-6;
+        const double tolR = tolA * 100;
         if (count) ++PistonEngineSimulator::s_profSolves;
-        double a = mRef, ga = g(a);
-        double step = std::max(1e-3, std::abs(ga));
-        double b = a + ((ga > 0) ? step : -step), gb = g(b);
-        for (int it = 0; it < 40 && (ga > 0) == (gb > 0); ++it) {
-            a = b; ga = gb;
-            step *= 2;
-            b = a + ((ga > 0) ? step : -step);
-            gb = g(b);
-        }
-        double m = b;
-        int side = 0;
-        for (int it = 0; it < 30; ++it) {
-            m = (a * gb - b * ga) / (gb - ga);
-            const double gm = g(m);
-            if (std::abs(gm) < 1e-7 + 1e-5 * std::abs(m)) break;
-            if ((gm > 0) == (ga > 0)) { a = m; ga = gm; if (side == -1) gb *= 0.5; side = -1; }
-            else { b = m; gb = gm; if (side == 1) ga *= 0.5; side = 1; }
+        double dga, dgb;
+        double a = mRef, ga = g(a, dga);
+        double m = a;
+        if (std::abs(ga) >= tolA + tolR * std::abs(a)) {
+            double step = std::max(1e-6, 1.25 * std::abs(ga / std::fmin(dga, -1.0)));
+            double b = a + ((ga > 0) ? step : -step), gb = g(b, dgb);
+            for (int it = 0; it < 40 && (ga > 0) == (gb > 0); ++it) {
+                a = b; ga = gb;
+                step *= 2;
+                b = a + ((ga > 0) ? step : -step);
+                gb = g(b, dgb);
+            }
+            m = b;
+            if (std::abs(gb) >= tolA + tolR * std::abs(b)) {
+                int side = 0;
+                double dgm;
+                for (int it = 0; it < 30; ++it) {
+                    m = (a * gb - b * ga) / (gb - ga);
+                    const double gm = g(m, dgm);
+                    if (std::abs(gm) < tolA + tolR * std::abs(m)) break;
+                    if ((gm > 0) == (ga > 0)) { a = m; ga = gm; if (side == -1) gb *= 0.5; side = -1; }
+                    else { b = m; gb = gm; if (side == 1) ga *= 0.5; side = 1; }
+                }
+            }
         }
         pSolved = std::max(1000.0, p0 + Z * (m - mRef));
+        profAdd(8, psolve);
 
         GasSystem::Mix exhaustMix;
         exhaustMix.p_fuel = 0;
@@ -746,6 +792,7 @@ namespace {
             onMoved(i, dn);
             total += dn * M;
         }
+        profAdd(9, psolve);
         return total / dt;
     }
 

@@ -26,7 +26,7 @@ class PistonEngineSimulator : public Simulator {
         // 3 intake runner pipes, 4 exhaust pipes, 5 writeToSynthesizer; inside 3/4: 6 exhaust
         // coupling, 7 intake coupling solve.
         static bool s_profOn;
-        static double s_prof[8];
+        static double s_prof[10];
         static long long s_profSolves, s_profEvals;   // implicit coupling solves / flow evaluations
         PistonEngineSimulator();
         virtual ~PistonEngineSimulator() override;
