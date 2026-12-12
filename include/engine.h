@@ -46,6 +46,9 @@ class Engine : public Part {
             double initialHighFrequencyGain;
             double initialNoise;
             double initialJitter;
+
+            // Cylinder model (Xan & Claude): 0 = ATG, 1 = realistic (enthalpy flow, ...).
+            double cylinderModel = 0.0;
         };
 
     public:
@@ -112,6 +115,7 @@ class Engine : public Part {
         void updateForcedInduction(double dt);
 
         double getSimulationFrequency() const { return m_initialSimulationFrequency; }
+        int getCylinderModel() const { return m_cylinderModel; }
         double getInitialHighFrequencyGain() const { return m_initialHighFrequencyGain; }
         double getInitialNoise() const { return m_initialNoise; }
         double getInitialJitter() const { return m_initialJitter; }
@@ -141,6 +145,7 @@ class Engine : public Part {
         double m_dynoHoldStep;
 
         double m_initialSimulationFrequency;
+        int m_cylinderModel = 0;
         double m_initialHighFrequencyGain;
         double m_initialNoise;
         double m_initialJitter;

@@ -3,6 +3,7 @@
 #include "../include/units.h"
 #include "../include/utilities.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cassert>
 
@@ -228,6 +229,23 @@ double GasSystem::flowRate(
     return flowRate * k_flow;
 }
 
+bool GasSystem::s_enthalpyFlow = false;
+
+double GasSystem::outflowEnergyPerMol(double dn) const {
+    const double n0 = n();
+    if (n0 <= 0 || dn <= 0) return kineticEnergyPerMol();
+    const double x = std::min(dn / n0, 1.0);
+    const double g = heatCapacityRatio();
+    double f;   // 1 - (1 - x)^g
+    if (x < 0.05) {
+        f = x * (g - x * (g * (g - 1) / 2) * (1 - x * (g - 2) / 3));
+    }
+    else {
+        f = 1 - std::pow(1 - x, g);
+    }
+    return kineticEnergy() * f / dn;
+}
+
 double GasSystem::loseN(double dn, double E_k_per_mol) {
     m_state.E_k -= E_k_per_mol * dn;
     m_state.n_mol -= dn;
@@ -413,7 +431,9 @@ double GasSystem::flow(const FlowParameters &params) {
 
         const double s0 = source->totalEnergy() + sink->totalEnergy();
 
-        const double E_k_per_mol = source->kineticEnergyPerMol();
+        const double E_k_per_mol = s_enthalpyFlow
+            ? source->outflowEnergyPerMol(flow)
+            : source->kineticEnergyPerMol();
         sink->gainN(flow, E_k_per_mol, source->mix());
         source->loseN(flow, E_k_per_mol);
 
@@ -537,14 +557,14 @@ double GasSystem::flow(double k_flow, double dt, double P_env, double T_env, con
 
     if (flow < 0) {
         const double bulk_E_k_0 = bulkKineticEnergy();
-        gainN(-flow, kineticEnergyPerMol(T_env, m_degreesOfFreedom), mix);
+        gainN(-flow, kineticEnergyPerMol(T_env, m_degreesOfFreedom) * (s_enthalpyFlow ? heatCapacityRatio() : 1.0), mix);
         const double bulk_E_k_1 = bulkKineticEnergy();
 
         m_state.E_k += (bulk_E_k_1 - bulk_E_k_0);
     }
     else {
         const double starting_n = n();
-        loseN(flow, kineticEnergyPerMol());
+        loseN(flow, s_enthalpyFlow ? outflowEnergyPerMol(flow) : kineticEnergyPerMol());
 
         m_state.momentum[0] -= (flow / starting_n) * m_state.momentum[0];
         m_state.momentum[1] -= (flow / starting_n) * m_state.momentum[1];

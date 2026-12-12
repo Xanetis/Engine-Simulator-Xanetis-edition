@@ -65,6 +65,14 @@ class GasSystem {
             double chokedFlowLimit,
             double chokedFlowRateCached);
         double loseN(double dn, double E_k_per_mol);
+
+        // Realistic cylinder model (Xan & Claude, engine cylinder_model >= 1): gas moved between
+        // volumes carries enthalpy (internal energy + flow work) instead of internal energy only.
+        // The source loses exactly what an adiabatic emptying by that fraction removes,
+        // E (1 - (1 - x)^gamma), so its energy stays positive for any step.
+        static void setEnthalpyFlow(bool on) { s_enthalpyFlow = on; }
+        static bool enthalpyFlow() { return s_enthalpyFlow; }
+        double outflowEnergyPerMol(double dn) const;
         double gainN(double dn, double E_k_per_mol, const Mix &mix = {});
         void dissipateExcessVelocity();
 
@@ -110,6 +118,7 @@ class GasSystem {
         State m_state;
 
         int m_degreesOfFreedom = 5;
+        static bool s_enthalpyFlow;
 
         double m_chokedFlowLimit = 0;
         double m_chokedFlowFactorCached = 0;

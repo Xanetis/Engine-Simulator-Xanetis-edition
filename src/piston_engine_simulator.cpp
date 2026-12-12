@@ -47,6 +47,8 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
     m_vehicle = vehicle;
     m_transmission = transmission;
 
+    GasSystem::setEnthalpyFlow(engine != nullptr && engine->getCylinderModel() >= 1);
+
     const int crankCount = m_engine->getCrankshaftCount();
     const int cylinderCount = m_engine->getCylinderCount();
     const int linkCount = cylinderCount * 2;
@@ -542,8 +544,11 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
         const double housingEPerMol = (housing->n() > 0) ? housing->kineticEnergyPerMol() : 0.0;
         solveFlowsInto(runners, n, Ph, Zh, 0.0, Th0, exhaust->getCollectorCrossSectionArea(), dt, pH,
             [&](int i, double dn) {
-                if (dn > 0) housing->gainN(dn, runnerEPerMol[i], runners[i].gas->mix());
-                else if (dn < 0) housing->loseN(-dn, housingEPerMol);
+                // (Runners already lost their share in GasSystem::flow; with enthalpy flow the
+                // housing gets enthalpy, gamma * e per mol.)
+                const double g = GasSystem::enthalpyFlow() ? runners[i].hcr : 1.0;
+                if (dn > 0) housing->gainN(dn, g * runnerEPerMol[i], runners[i].gas->mix());
+                else if (dn < 0) housing->loseN(-dn, GasSystem::enthalpyFlow() ? housing->outflowEnergyPerMol(-dn) : housingEPerMol);
             });
         (void)housingMix;
         // Turbine nozzle, or for an NA collector a free connection to the pipe.

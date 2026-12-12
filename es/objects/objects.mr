@@ -91,6 +91,7 @@ private node _engine => __engine_sim__engine {
     input hf_gain [float];
     input jitter [float];
     input noise [float];
+    input cylinder_model [float];
 
     alias output __out [engine_channel];
 }
@@ -115,6 +116,7 @@ public node engine {
     input hf_gain: 0.01;
     input jitter: 0.5;
     input noise: 1.0;
+    input cylinder_model: 0;    // 0 = ATG, 1 = realistic cylinder (Xan & Claude)
 
     alias output __out [_engine]:
         _engine(
@@ -133,7 +135,8 @@ public node engine {
             simulation_frequency: simulation_frequency,
             hf_gain: hf_gain,
             jitter: jitter,
-            noise: noise
+            noise: noise,
+            cylinder_model: cylinder_model
         );
 }
 
