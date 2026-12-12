@@ -509,6 +509,8 @@ private node _intake => __engine_sim__intake {
     input throttle_gamma [float];
     input runner_length [float];
     input velocity_decay [float];
+    input physics_runners [float];
+    input runner_diameter [float];
     input forced_induction [forced_induction_channel];
     alias output __out [intake_channel];
 }
@@ -525,6 +527,8 @@ public node intake {
     input throttle_gamma: parameters.throttle_gamma;
     input runner_length: parameters.runner_length;
     input velocity_decay: parameters.velocity_decay;
+    input physics_runners: 0;     // 1 = runners as 1D pipes (cylinder_model 1 only; Xan & Claude)
+    input runner_diameter: 0;     // [m] 0 = from the head's intake runner cross-section
     input forced_induction: no_forced_induction();
     alias output __out [_intake]:
         _intake(
@@ -538,6 +542,8 @@ public node intake {
             throttle_gamma: throttle_gamma,
             runner_length: runner_length,
             velocity_decay: velocity_decay,
+            physics_runners: physics_runners,
+            runner_diameter: runner_diameter,
             forced_induction: forced_induction
         );
 }

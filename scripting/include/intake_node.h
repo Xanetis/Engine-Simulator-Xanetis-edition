@@ -43,6 +43,8 @@ namespace es_script {
             addInput("throttle_gamma", &m_throttleGammaUnused);
             addInput("runner_length", &m_parameters.RunnerLength);
             addInput("velocity_decay", &m_parameters.VelocityDecay);
+            addInput("physics_runners", &m_parameters.PhysicsRunners);
+            addInput("runner_diameter", &m_parameters.RunnerDiameter);
             addInput("forced_induction", &m_forcedInduction, InputTarget::Type::Object);
 
             ObjectReferenceNode<IntakeNode>::registerInputs();

@@ -1,6 +1,7 @@
 #include "../include/intake.h"
 
 #include "../include/units.h"
+#include "../include/pipe_solver.h"
 
 #include <cmath>
 
@@ -51,10 +52,48 @@ void Intake::initialize(Parameters &params) {
     m_crossSectionArea = params.CrossSectionArea;
     m_velocityDecay = params.VelocityDecay;
     m_runnerFlowRate = params.RunnerFlowRate;
+    m_physicsRunners = params.PhysicsRunners > 0.5;
+    m_runnerDiameter = params.RunnerDiameter;
 }
 
 void Intake::destroy() {
-    /* void */
+    for (PipeSolver *p : m_runnerPipes) delete p;
+    m_runnerPipes.clear();
+    m_runnerPipeCount = 0;
+}
+
+void Intake::buildRunnerPipe(int chamber, double length, double area) {
+    if (chamber < 0 || area <= 0) return;
+    if ((int)m_runnerPipes.size() <= chamber) {
+        m_runnerPipes.resize(chamber + 1, nullptr);
+        m_slugN.resize(chamber + 1, 0.0);
+        m_lastInflow.resize(chamber + 1, 0.0);
+        m_slugMix.resize(chamber + 1, GasSystem::Mix());
+    }
+    PipeSolver::Parameters p;
+    p.length = std::max(0.05, length);
+    p.diameter = (m_runnerDiameter > 0) ? m_runnerDiameter : std::sqrt(4 * area / constants::pi);
+    p.dx = std::min(0.015, p.length / 6);
+    p.gamma = 1.4;
+    p.R = 287.0;
+    p.ambientPressure = m_system.pressure();
+    p.ambientTemperature = m_system.temperature();
+    p.wallTemperature = 320.0;
+    p.head = PipeSolver::End::Inlet;      // the valve end (coupled to the port volume)
+    p.tail = PipeSolver::End::Outlet;     // the bellmouth in the plenum
+    PipeSolver *pipe = new PipeSolver;
+    pipe->initialize(p);
+    delete m_runnerPipes[chamber];
+    m_runnerPipes[chamber] = pipe;
+    m_slugN[chamber] = 0;
+    m_lastInflow[chamber] = 0;
+    m_slugMix[chamber] = m_system.mix();
+    m_runnerPipeCount = 0;
+    for (PipeSolver *q : m_runnerPipes) if (q != nullptr) ++m_runnerPipeCount;
+}
+
+PipeSolver *Intake::getRunnerPipe(int chamber) const {
+    return (chamber >= 0 && chamber < (int)m_runnerPipes.size()) ? m_runnerPipes[chamber] : nullptr;
 }
 
 void Intake::process(double dt) {

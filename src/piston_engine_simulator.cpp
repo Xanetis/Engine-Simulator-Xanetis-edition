@@ -270,6 +270,21 @@ void PistonEngineSimulator::placeAndInitialize() {
         }
         exhaust->buildPipeNetwork(links);
     }
+
+    // Intake runners as 1D pipes (Xan & Claude, D2): realistic cylinder model only. The pipe
+    // runs from the plenum (open end) to the head port; the lumped runner keeps the port volume.
+    if (m_engine->getCylinderModel() >= 1) {
+        for (int k = 0; k < m_engine->getIntakeCount(); ++k) {
+            Intake *intake = m_engine->getIntake(k);
+            if (!intake->wantsRunnerPipes()) continue;
+            for (int j = 0; j < m_engine->getCylinderCount(); ++j) {
+                CombustionChamber *chamber = m_engine->getChamber(j);
+                CylinderHead *head = chamber->getCylinderHead();
+                if (head->getIntake(chamber->getPiston()->getCylinderIndex()) != intake) continue;
+                intake->buildRunnerPipe(j, intake->getRunnerLength(), head->getIntakeRunnerCrossSectionArea());
+            }
+        }
+    }
 }
 
 void PistonEngineSimulator::placeCylinder(int i) {
@@ -376,6 +391,11 @@ void PistonEngineSimulator::simulateStep_() {
             m_engine->getChamber(j)->flow(fluidTimestep);
         }
 
+        for (int j = 0; j < intakeCount; ++j) {
+            Intake *intake = m_engine->getIntake(j);
+            if (intake->hasRunnerPipes()) coupleIntakeRunners(intake, fluidTimestep);
+        }
+
         // Pipe gas dynamics (Xan & Claude): feed each pipe with the gas that went through
         // its cylinders' exhaust valves during this fluid step, then advance it.
         if (m_pipeCount > 0) {
@@ -413,7 +433,8 @@ namespace {
     template <typename OnMoved>
     double solveFlowsInto(
         FlowSource *src, int n, double p0, double Z, double mRef, double sinkT,
-        double sinkArea, double dt, double &pSolved, OnMoved onMoved)
+        double sinkArea, double dt, double &pSolved, OnMoved onMoved,
+        const GasSystem::Mix *sinkMix = nullptr)
     {
         const double M = units::AirMolecularMass;
         auto totalFlow = [&](double p) {
@@ -450,7 +471,7 @@ namespace {
         exhaustMix.p_inert = 1.0;
         exhaustMix.p_o2 = 0.0;
         GasSystem sink;
-        sink.initialize(pSolved, units::volume(1000.0, units::m3), sinkT, exhaustMix);
+        sink.initialize(pSolved, units::volume(1000.0, units::m3), sinkT, (sinkMix != nullptr) ? *sinkMix : exhaustMix);
         sink.setGeometry(units::distance(10.0, units::m), units::distance(10.0, units::m), 1.0, 0.0);
 
         double total = 0;
@@ -472,10 +493,67 @@ namespace {
         return total / dt;
     }
 
+    GasSystem::Mix blendMix(const GasSystem::Mix &a, double na, const GasSystem::Mix &b, double nb) {
+        const double n = na + nb;
+        if (n <= 0) return b;
+        GasSystem::Mix m;
+        m.p_fuel = (a.p_fuel * na + b.p_fuel * nb) / n;
+        m.p_o2 = (a.p_o2 * na + b.p_o2 * nb) / n;
+        m.p_inert = (a.p_inert * na + b.p_inert * nb) / n;
+        return m;
+    }
+
     FlowSource makeSource(GasSystem *g, double area, double k) {
         const int dof = g->degreesOfFreedom();
         return { g, g->pressure() + g->dynamicPressure(1.0, 0.0), g->temperature(),
             g->heatCapacityRatio(), GasSystem::chokedFlowLimit(dof), GasSystem::chokedFlowRate(dof), area, k };
+    }
+}
+
+void PistonEngineSimulator::coupleIntakeRunners(Intake *intake, double dt) {
+    // Intake runner pipes (Xan & Claude, D2). Per cylinder: the port volume and the pipe head
+    // exchange gas through an open junction (runner area, Cd 0.9), solved implicitly against
+    // the pipe-end response (pressure-dependent: a fixed mass draw at a closed end would feed
+    // the quarter-wave mode). Gas pushed back into the pipe is a slug (its mix) that returns
+    // first; the pipe's open end in the plenum exchanges mass and total enthalpy with it.
+    const double M = units::AirMolecularMass;
+    GasSystem &plenum = intake->m_system;
+    for (int j = 0; j < m_engine->getCylinderCount(); ++j) {
+        PipeSolver *pp = intake->getRunnerPipe(j);
+        if (pp == nullptr) continue;
+        GasSystem &port = m_engine->getChamber(j)->m_intakeRunnerAndManifold;
+        const double A = pp->getArea();
+        FlowSource src = makeSource(&port, A, 0.9 * A / std::sqrt(M));
+        const PipeSolver::Prim hd = pp->cell(0);
+        const double Th = hd.p / (hd.r * pp->getGasConstant());
+        const double Z = std::sqrt(pp->getGamma() * hd.p / hd.r) / A;
+        double &slugN = intake->runnerSlugN(j);
+        GasSystem::Mix &slugMix = intake->runnerSlugMix(j);
+        const GasSystem::Mix sinkMix = (slugN > 0) ? slugMix : plenum.mix();
+        const GasSystem::Mix portMix = port.mix();
+        const double portT = src.T;
+        double mIn = 0, pH = 0;
+        const double total = solveFlowsInto(&src, 1, hd.p, Z, intake->runnerLastInflow(j), Th, A, dt, pH,
+            [&](int, double dn) {
+                mIn += dn * M;
+                if (dn > 0) { slugMix = blendMix(slugMix, slugN, portMix, dn); slugN += dn; }
+                else slugN = std::max(0.0, slugN + dn);
+            }, &sinkMix);
+        intake->runnerLastInflow(j) = total;
+
+        pp->setAmbient(plenum.pressure(), plenum.temperature());
+        pp->advance(dt, mIn / dt, pp->cp() * portT);
+        const double dm = pp->takeOutletMass(), dE = pp->takeOutletEnergy();
+        const double pipeN = pp->totalMass() / M;
+        if (dm > 0) {
+            const double n = dm / M;
+            plenum.gainN(n, dE / n, (slugN > pipeN) ? slugMix : plenum.mix());
+        }
+        else if (dm < 0) {
+            const double n = -dm / M;
+            plenum.loseN(n, -dE / n);
+        }
+        slugN = std::min(slugN, pipeN);
     }
 }
 

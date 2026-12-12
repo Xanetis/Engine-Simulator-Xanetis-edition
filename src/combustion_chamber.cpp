@@ -327,7 +327,8 @@ void CombustionChamber::flow(double dt) {
     flowParams.direction_y = 0.0;
     flowParams.system_0 = &intake->m_system;
     flowParams.system_1 = &m_intakeRunnerAndManifold;
-    GasSystem::flow(flowParams);
+    // With runner pipes (Xan & Claude) the plenum feeds the port through the pipe instead.
+    if (!intake->hasRunnerPipes()) GasSystem::flow(flowParams);
 
     m_intakeRunnerAndManifold.dissipateExcessVelocity();
 

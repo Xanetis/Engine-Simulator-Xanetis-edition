@@ -5,7 +5,10 @@
 
 #include "gas_system.h"
 
+#include <vector>
+
 class ForcedInduction;
+class PipeSolver;
 
 class Intake : public Part {
     public:
@@ -36,6 +39,11 @@ class Intake : public Part {
 
             // Velocity decay factor
             double VelocityDecay = 0.5;
+
+            // Runners as 1D pipes (Xan & Claude, realistic cylinder model only): 1 = on.
+            double PhysicsRunners = 0.0;
+            // Runner pipe diameter [m] (0 = from the head's intake runner cross-section).
+            double RunnerDiameter = 0.0;
         };
 
     public:
@@ -52,6 +60,19 @@ class Intake : public Part {
         inline double getRunnerLength() const { return m_runnerLength; }
         inline double getPlenumCrossSectionArea() const { return m_crossSectionArea; }
         inline double getVelocityDecay() const { return m_velocityDecay; }
+
+        // Runner pipes (Xan & Claude): one per cylinder (indexed by chamber), from the plenum
+        // (open end in the plenum) to the head port (pipe head, coupled to the port volume).
+        inline bool wantsRunnerPipes() const { return m_physicsRunners; }
+        inline bool hasRunnerPipes() const { return m_runnerPipeCount > 0; }
+        inline double getRunnerDiameter() const { return m_runnerDiameter; }
+        void buildRunnerPipe(int chamber, double length, double area);
+        PipeSolver *getRunnerPipe(int chamber) const;
+        // Gas pushed back from the port into the runner (mol, its mix) returns first; last
+        // solved inflow for the implicit port coupling [kg/s].
+        double &runnerSlugN(int chamber) { return m_slugN[chamber]; }
+        GasSystem::Mix &runnerSlugMix(int chamber) { return m_slugMix[chamber]; }
+        double &runnerLastInflow(int chamber) { return m_lastInflow[chamber]; }
 
         // Absolute pressure of the air upstream of the throttle (1 atm = no boost).
         inline double getInletPressure() const { return m_inletPressure; }
@@ -86,6 +107,13 @@ class Intake : public Part {
         double m_inletPressure = units::pressure(1.0, units::atm);
         double m_chargeTemperature = units::celcius(25.0);
         ForcedInduction *m_forcedInduction = nullptr;
+
+        bool m_physicsRunners = false;
+        double m_runnerDiameter = 0.0;
+        int m_runnerPipeCount = 0;
+        std::vector<PipeSolver *> m_runnerPipes;
+        std::vector<double> m_slugN, m_lastInflow;
+        std::vector<GasSystem::Mix> m_slugMix;
 };
 
 #endif /* ATG_ENGINE_SIM_INTAKE_H */
