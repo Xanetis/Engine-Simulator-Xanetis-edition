@@ -105,6 +105,9 @@ class ExhaustSystem : public Part {
         inline bool pipeFeedback() const { return (m_pipe != nullptr || m_net != nullptr) && m_pipeFeedback; }
         // 0..1, how much of pipe_turbulence applies now (set by the simulator: overrun only).
         inline void setPipeTurbulenceScale(double s) { m_turbScale = s; }
+        // Taken over by the pipe step in the coupling phase (the main thread may set the next
+        // value while a worker thread still runs the previous pipe step).
+        inline void latchPipeTurbulenceScale() { m_turbScaleStep = m_turbScale; }
         // pipe_physics 2 with a turbocharger: the runners fill the turbine housing (the collector
         // volume, resized), which empties into the pipe through the turbine.
         inline bool pipeTurbine() const { return pipeFeedback() && m_forcedInduction != nullptr; }
@@ -170,6 +173,7 @@ class ExhaustSystem : public Part {
         bool m_housingReady = false;
         double m_pipeTurbulence = 0.45;
         double m_turbScale = 0.0;
+        double m_turbScaleStep = 0.0;
         uint64_t m_turbRng = 0x9E3779B97F4A7C15ull;
         double m_turbHpX = 0, m_turbHpY = 0, m_turbLpY = 0;
         double m_turbineK = 0, m_turbineDp = 0;

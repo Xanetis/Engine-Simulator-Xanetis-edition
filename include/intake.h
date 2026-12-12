@@ -83,6 +83,7 @@ class Intake : public Part {
         struct RunnerPhase { double mIn = 0, portT = 0, dm = 0, dE = 0, pipeN = 0; bool pending = false; };
         RunnerPhase &runnerPhase(int chamber) { return m_phase[chamber]; }
         double m_ambientP = 0, m_ambientT = 0;   // plenum state for this step's pipe steps
+        GasSystem::Mix m_plenumMix;              // and its mix (for the couplings)
 
         // Absolute pressure of the air upstream of the throttle (1 atm = no boost).
         inline double getInletPressure() const { return m_inletPressure; }

@@ -400,7 +400,10 @@ class PipeWorkers {
             const int n = std::max(1, std::min(threads, tasks));
             m_tasks.resize(n);
             for (int t = 0; t < tasks; ++t) m_tasks[t % n].push_back(t);
+            m_hasIntake.assign(n, false);
+            for (int k = 0; k < n; ++k) for (int t : m_tasks[k]) if (sim->pipeTaskIsIntake(t)) m_hasIntake[k] = true;
             m_state.reset(new State[n]);
+            m_lastEnd.resize(n);
             for (int k = 0; k < n; ++k) m_threads.emplace_back(&PipeWorkers::run, this, k);
         }
 
@@ -424,13 +427,33 @@ class PipeWorkers {
 
         void waitCoupled() const { waitAll(&State::coupled); }
         void waitDone() const { waitAll(&State::done); }
+        // Pipe step done on the workers that own intake runner tasks (their results go into the
+        // plenum on the main thread before the next coupling).
+        void waitIntakeDone() const {
+            const long long s = m_step.load(std::memory_order_relaxed);
+            for (size_t k = 0; k < m_threads.size(); ++k) {
+                if (!m_hasIntake[k]) continue;
+                while (m_state[k].done.load(std::memory_order_acquire) < s) _mm_pause();
+            }
+        }
         int threadCount() const { return (int)m_threads.size(); }
 
     private:
         struct alignas(64) State {
             std::atomic<long long> coupled{ 0 };
             std::atomic<long long> done{ 0 };
+            double tCouple = 0, tAdvance = 0, tWait = 0;   // [s], ESPROF
         };
+
+    public:
+        void report(double simTime) const {
+            for (size_t k = 0; k < m_threads.size(); ++k) {
+                std::printf("PROF   worker %zu (%zu tasks): coupling %.1f%%, pipe step %.1f%%, waiting %.1f%%\n", k, m_tasks[k].size(),
+                    100 * m_state[k].tCouple / simTime, 100 * m_state[k].tAdvance / simTime, 100 * m_state[k].tWait / simTime);
+            }
+        }
+
+    private:
 
         void waitAll(std::atomic<long long> State::*field) const {
             const long long s = m_step.load(std::memory_order_relaxed);
@@ -459,16 +482,28 @@ class PipeWorkers {
                 if (m_quit.load()) return;
                 ++mine;
                 const double dt = m_dt;
+                const bool prof = PistonEngineSimulator::s_profOn;
+                const auto t0 = prof ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
                 for (int t : m_tasks[k]) m_sim->pipeCouple(t, dt);
                 m_state[k].coupled.store(mine, std::memory_order_release);
+                const auto t1 = prof ? std::chrono::steady_clock::now() : t0;
                 for (int t : m_tasks[k]) m_sim->pipeAdvance(t, dt);
                 m_state[k].done.store(mine, std::memory_order_release);
+                if (prof) {
+                    const auto t2 = std::chrono::steady_clock::now();
+                    m_state[k].tCouple += std::chrono::duration<double>(t1 - t0).count();
+                    m_state[k].tAdvance += std::chrono::duration<double>(t2 - t1).count();
+                    if (m_lastEnd[k].time_since_epoch().count() != 0) m_state[k].tWait += std::chrono::duration<double>(t0 - m_lastEnd[k]).count();
+                    m_lastEnd[k] = t2;
+                }
             }
         }
 
         PistonEngineSimulator *m_sim;
         std::vector<std::vector<int>> m_tasks;
+        std::vector<bool> m_hasIntake;
         std::unique_ptr<State[]> m_state;
+        std::vector<std::chrono::steady_clock::time_point> m_lastEnd;
         std::vector<std::thread> m_threads;
         std::atomic<long long> m_step{ 0 };
         std::atomic<bool> m_quit{ false };
@@ -486,8 +521,18 @@ void PistonEngineSimulator::startPipeWorkers() {
     for (int e = 0; e < m_engine->getExhaustSystemCount(); ++e) {
         if (m_engine->getExhaustSystem(e)->hasPipe()) m_pipeTasks.push_back({ m_engine->getExhaustSystem(e), nullptr });
     }
+    // Intake runner pipes in groups of up to 4 cylinders (independent once the plenum exchange
+    // is done on the main thread).
     for (int k = 0; k < m_engine->getIntakeCount(); ++k) {
-        if (m_engine->getIntake(k)->hasRunnerPipes()) m_pipeTasks.push_back({ nullptr, m_engine->getIntake(k) });
+        Intake *intake = m_engine->getIntake(k);
+        if (!intake->hasRunnerPipes()) continue;
+        std::vector<int> js;
+        for (int j = 0; j < m_engine->getCylinderCount(); ++j) if (intake->getRunnerPipe(j) != nullptr) js.push_back(j);
+        const int groups = ((int)js.size() + 3) / 4;
+        for (int g = 0; g < groups; ++g) {
+            const int a = (int)js.size() * g / groups, b = (int)js.size() * (g + 1) / groups;
+            m_pipeTasks.push_back({ nullptr, intake, js[a], js[b - 1] + 1 });
+        }
     }
     if (!m_pipeTasks.empty()) {
         const int hw = (int)std::thread::hardware_concurrency();
@@ -500,6 +545,10 @@ void PistonEngineSimulator::startPipeWorkers() {
 void PistonEngineSimulator::stopPipeWorkers() {
     delete m_pipeWorkers;
     m_pipeWorkers = nullptr;
+}
+
+void PistonEngineSimulator::pipeWorkerReport(double simTime) const {
+    if (m_pipeWorkers != nullptr) m_pipeWorkers->report(simTime);
 }
 
 int PistonEngineSimulator::pipeThreadCount() const {
@@ -568,6 +617,11 @@ void PistonEngineSimulator::simulateStep_() {
         // Pipe gas dynamics (Xan & Claude): exhaust pipes and intake runner pipes as tasks.
         // With worker threads the pipe phase of this step overlaps the next step's valve flows;
         // without them the same two phases run here in the same order (identical results).
+        if (m_pipeWorkers != nullptr) m_pipeWorkers->waitIntakeDone();
+        for (int j = 0; j < intakeCount; ++j) {
+            Intake *intake = m_engine->getIntake(j);
+            if (intake->hasRunnerPipes()) settleIntakePlenum(intake);
+        }
         if (m_pipeWorkers != nullptr) {
             m_pipeWorkers->launch(fluidTimestep);
             m_pipeWorkers->waitCoupled();
@@ -584,18 +638,17 @@ void PistonEngineSimulator::simulateStep_() {
             }
         }
     }
-    if (m_pipeWorkers != nullptr) {
-        m_pipeWorkers->waitDone();          // everything settled before the step ends
-        profAdd(4, prof);
-    }
+    // (No drain here: the last pipe step keeps running on the workers while the main thread
+    // does the rigid-body step, ignition and the next step's valve flows. endFrame() drains.)
 
     im->resetIgnitionEvents();
 }
 
 void PistonEngineSimulator::pipeCouple(int task, double dt) {
     const PipeTask &t = m_pipeTasks[task];
-    if (t.intake != nullptr) { coupleIntakeRunners(t.intake, dt); return; }
+    if (t.intake != nullptr) { coupleIntakeRunners(t.intake, dt, t.j0, t.j1); return; }
     ExhaustSystem *exhaust = t.exhaust;
+    exhaust->latchPipeTurbulenceScale();
     if (exhaust->pipeFeedback()) { couplePipeRunners(exhaust, dt); return; }
     // pipe_physics 1: the pipe gets the gas that went through its cylinders' exhaust valves.
     for (int j = 0; j < m_engine->getCylinderCount(); ++j) {
@@ -611,7 +664,7 @@ void PistonEngineSimulator::pipeCouple(int task, double dt) {
 
 void PistonEngineSimulator::pipeAdvance(int task, double dt) {
     const PipeTask &t = m_pipeTasks[task];
-    if (t.intake != nullptr) advanceIntakeRunners(t.intake, dt);
+    if (t.intake != nullptr) advanceIntakeRunners(t.intake, dt, t.j0, t.j1);
     else t.exhaust->pipeStep(dt);
 }
 
@@ -713,13 +766,11 @@ namespace {
     }
 }
 
-void PistonEngineSimulator::coupleIntakeRunners(Intake *intake, double dt) {
-    // Intake runner pipes (Xan & Claude, D2), coupling phase. Per cylinder: the port volume and
-    // the pipe head exchange gas through an open junction (runner area, Cd 0.9), solved implicitly
-    // against the pipe-end response (pressure-dependent: a fixed mass draw at a closed pipe end
-    // would feed the quarter-wave mode). Gas pushed back into the pipe is a slug (its mix) that
-    // returns first. First applies what the pipes' open ends exchanged with the plenum in the
-    // previous step's pipe phase, then records the plenum state for this step's pipe phase.
+void PistonEngineSimulator::settleIntakePlenum(Intake *intake) {
+    // Main thread, before the couplings: what the runner pipes' open ends exchanged with the
+    // plenum in the previous step's pipe phase goes into the plenum, then its state is recorded
+    // for this step's pipe phase. (The plenum is shared by all runners of the intake; doing this
+    // here makes the cylinder groups independent tasks.)
     const double M = units::AirMolecularMass;
     GasSystem &plenum = intake->m_system;
     const int cylinders = m_engine->getCylinderCount();
@@ -741,8 +792,18 @@ void PistonEngineSimulator::coupleIntakeRunners(Intake *intake, double dt) {
     }
     intake->m_ambientP = plenum.pressure();
     intake->m_ambientT = plenum.temperature();
+    intake->m_plenumMix = plenum.mix();
+}
 
-    for (int j = 0; j < cylinders; ++j) {
+void PistonEngineSimulator::coupleIntakeRunners(Intake *intake, double dt, int j0, int j1) {
+    // Intake runner pipes (Xan & Claude, D2), coupling phase for cylinders j0..j1-1. Per cylinder:
+    // the port volume and the pipe head exchange gas through an open junction (runner area,
+    // Cd 0.9), solved implicitly against the pipe-end response (pressure-dependent: a fixed mass
+    // draw at a closed pipe end would feed the quarter-wave mode). Gas pushed back into the pipe
+    // is a slug (its mix) that returns first. Reads only this group's ports and pipes and the
+    // plenum state recorded by settleIntakePlenum().
+    const double M = units::AirMolecularMass;
+    for (int j = j0; j < j1; ++j) {
         PipeSolver *pp = intake->getRunnerPipe(j);
         if (pp == nullptr) continue;
         GasSystem &port = m_engine->getChamber(j)->m_intakeRunnerAndManifold;
@@ -753,7 +814,7 @@ void PistonEngineSimulator::coupleIntakeRunners(Intake *intake, double dt) {
         const double Z = std::sqrt(pp->getGamma() * hd.p / hd.r) / A;
         double &slugN = intake->runnerSlugN(j);
         GasSystem::Mix &slugMix = intake->runnerSlugMix(j);
-        const GasSystem::Mix sinkMix = (slugN > 0) ? slugMix : plenum.mix();
+        const GasSystem::Mix sinkMix = (slugN > 0) ? slugMix : intake->m_plenumMix;
         const GasSystem::Mix portMix = port.mix();
         double mIn = 0, pH = 0;
         ProfClock::time_point pc = profNow();
@@ -771,11 +832,11 @@ void PistonEngineSimulator::coupleIntakeRunners(Intake *intake, double dt) {
     }
 }
 
-void PistonEngineSimulator::advanceIntakeRunners(Intake *intake, double dt) {
+void PistonEngineSimulator::advanceIntakeRunners(Intake *intake, double dt, int j0, int j1) {
     // Pipe phase: independent of the cylinders, so it can run while the main thread does the next
     // step's valve flows. Touches only the runner pipes and the recorded phase state.
     const double M = units::AirMolecularMass;
-    for (int j = 0; j < m_engine->getCylinderCount(); ++j) {
+    for (int j = j0; j < j1; ++j) {
         PipeSolver *pp = intake->getRunnerPipe(j);
         if (pp == nullptr) continue;
         Intake::RunnerPhase &ph = intake->runnerPhase(j);
@@ -913,6 +974,8 @@ double PistonEngineSimulator::getTotalExhaustFlow() const {
 }
 
 void PistonEngineSimulator::endFrame() {
+    // Pipe work still running on the workers finishes before anything reads its results.
+    if (m_pipeWorkers != nullptr) m_pipeWorkers->waitDone();
     Simulator::endFrame();
 
     if (m_engine == nullptr) {

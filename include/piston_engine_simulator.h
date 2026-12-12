@@ -59,19 +59,22 @@ class PistonEngineSimulator : public Simulator {
         // pipe_physics 2 (Xan & Claude): flow from every runner of this exhaust into the pipe
         // head, solved together against the pipe-end response p = p0 + (c/A)(mdot - mdot_prev).
         void couplePipeRunners(ExhaustSystem *exhaust, double dt);
-        void coupleIntakeRunners(Intake *intake, double dt);
-        void advanceIntakeRunners(Intake *intake, double dt);
+        void settleIntakePlenum(Intake *intake);
+        void coupleIntakeRunners(Intake *intake, double dt, int j0, int j1);
+        void advanceIntakeRunners(Intake *intake, double dt, int j0, int j1);
 
     public:
         // Pipe work as tasks (Xan & Claude, 2d R5): every exhaust system with a pipe and every
         // intake with runner pipes. Phase 1 (couple) needs this step's valve flows and must end
         // before the next step's valve flows; phase 2 (advance) only touches the task's pipes and
         // runs, on worker threads, while the main thread does the next step's valve flows.
-        struct PipeTask { ExhaustSystem *exhaust = nullptr; Intake *intake = nullptr; };
+        struct PipeTask { ExhaustSystem *exhaust = nullptr; Intake *intake = nullptr; int j0 = 0, j1 = 0; };
         int pipeTaskCount() const { return (int)m_pipeTasks.size(); }
+        bool pipeTaskIsIntake(int task) const { return m_pipeTasks[task].intake != nullptr; }
         void pipeCouple(int task, double dt);
         void pipeAdvance(int task, double dt);
         int pipeThreadCount() const;
+        void pipeWorkerReport(double simTime) const;
 
     protected:
         DelayFilter *m_delayFilters;

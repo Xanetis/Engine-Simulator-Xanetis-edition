@@ -264,8 +264,8 @@ void ExhaustSystem::pipeStepNetwork(double dt) {
         const double T = (m_netDmPos[i] > 0) ? m_netDmT[i] / m_netDmPos[i] : m_netLastT[i];
         m_netLastT[i] = T;
         m_netDm[i] = m_netDmT[i] = m_netDmPos[i] = 0;
-        if (m_pipeTurbulence * m_turbScale > 0 && x != 0) {
-            x += m_pipeTurbulence * m_turbScale * std::abs(x) * turbulenceSample(m_netTurb[i], dt);
+        if (m_pipeTurbulence * m_turbScaleStep > 0 && x != 0) {
+            x += m_pipeTurbulence * m_turbScaleStep * std::abs(x) * turbulenceSample(m_netTurb[i], dt);
         }
         m_netMdot[i] = x;
         m_netH[i] = cp * T;
@@ -296,7 +296,7 @@ void ExhaustSystem::pipeStep(double dt) {
     // (the coupling is solved for it), so no filter there.
     if (m_pipeFeedback) mdot = x;
 
-    if (m_pipeTurbulence * m_turbScale > 0 && mdot != 0) {
+    if (m_pipeTurbulence * m_turbScaleStep > 0 && mdot != 0) {
         // Turbulence of the jet through the valve gap / runner on OVERRUN: a zero-mean broadband
         // fluctuation (300 Hz .. 6 kHz) proportional to the flow, so the mean flow is kept.
         // Deterministic generator: renders stay repeatable. Without combustion every cycle is the
@@ -316,7 +316,7 @@ void ExhaustSystem::pipeStep(double dt) {
         m_turbLpY += aLp * (hp - m_turbLpY);
         const double norm = std::sqrt(0.5 * rate / (6000.0 - 300.0));   // back to ~unit rms
         const double n = std::max(-3.0, std::min(3.0, m_turbLpY * norm));
-        mdot += m_pipeTurbulence * m_turbScale * std::abs(mdot) * n;
+        mdot += m_pipeTurbulence * m_turbScaleStep * std::abs(mdot) * n;
     }
 
     const double T = (m_pipeDmPos > 0) ? m_pipeDmT / m_pipeDmPos : m_pipeLastT;
