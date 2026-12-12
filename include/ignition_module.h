@@ -39,6 +39,14 @@ class IgnitionModule : public Part {
 
         double getTimingAdvance();
 
+        // C4 (Xan & Claude): automatic MBT advance for the realistic cylinder model. Each
+        // ignition feeds the advance it wants (smoothed, EMA 0.2); once set it replaces the
+        // timing curve. Negative = off.
+        void feedAutoAdvance(double advance) {
+            m_autoAdvance = (m_autoAdvance < 0) ? advance : m_autoAdvance + 0.2 * (advance - m_autoAdvance);
+        }
+        double getAutoAdvance() const { return m_autoAdvance; }
+
         bool m_enabled;
 
     protected:
@@ -53,6 +61,7 @@ class IgnitionModule : public Part {
         double m_revLimit;
         double m_revLimitTimer;
         double m_limiterDuration;
+        double m_autoAdvance = -1.0;
 };
 
 #endif /* ATG_ENGINE_SIM_IGNITION_MODULE_H */

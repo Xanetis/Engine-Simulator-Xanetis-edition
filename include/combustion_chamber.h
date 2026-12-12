@@ -34,6 +34,11 @@ class CombustionChamber : public atg_scs::ForceGenerator {
             double travel_x = 0.0;
             double travel_y = 0.0;
             GasSystem::Mix globalMix;
+
+            // C4 (cylinder_model >= 1): Wiebe burn in time from the spark.
+            double burnTime = 0;        // tau_b [s], 0..100%
+            double elapsed = 0;         // [s] since the spark
+            double xb = 0;              // burned fraction so far
         };
 
         struct FrictionModelParams {

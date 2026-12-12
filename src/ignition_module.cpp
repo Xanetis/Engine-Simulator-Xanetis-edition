@@ -108,6 +108,7 @@ void IgnitionModule::resetIgnitionEvents() {
 }
 
 double IgnitionModule::getTimingAdvance() {
+    if (m_autoAdvance >= 0) return m_autoAdvance;
     return m_timingCurve->sampleTriangle(-m_crankshaft->m_body.v_theta);
 }
 

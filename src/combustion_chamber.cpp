@@ -222,6 +222,38 @@ void CombustionChamber::ignite() {
             m_system.pressure(),
             calculateFiringPressure(),
             units::pressure(160, units::psi));
+
+        if (GasSystem::realThermo()) {
+            // C4 (Xan & Claude): Wiebe burn, duration from the turbulent flame:
+            // tau_b = K B / (u' + S_L) (S_L,ref / S_L)^0.3, u' = 0.5 mean piston speed, S_L at
+            // the spark (lambda, T, p) reduced by the residual gas (Metghalchi-Keck).
+            const Crankshaft *crank = m_piston->getRod()->getCrankshaft();
+            const double rpm = (m_engine != nullptr) ? std::abs(m_engine->getRpm()) : 0.0;
+            const double Sp = (crank != nullptr) ? 4 * crank->getThrow() * rpm / 60 : 0.0;
+            const double u = 0.5 * Sp;
+            const double xr = GasSystem::burnedFraction(m_system.mix());
+            const double SL0 = std::max(0.05, m_fuel->laminarBurningVelocity(afr, m_system.temperature(), m_system.pressure()));
+            const double SL = std::max(0.02, SL0 * (1 - 2.06 * std::pow(xr, 0.77)));
+            const double bore = m_head->getCylinderBank()->getBore();
+            double tau = 0.14 * bore / (u + SL) * std::pow(0.8 / SL, 0.3);
+            // Cycle-to-cycle variation, more with residual gas.
+            const double sigma = std::min(0.3, 0.05 + 0.5 * xr);
+            const double g = 2.0 * (((double)rand() + (double)rand() + (double)rand()) / RAND_MAX - 1.5);
+            const double tauMean = tau;
+            tau *= std::max(0.5, 1 + sigma * g);
+            m_flameEvent.burnTime = tau;
+            m_flameEvent.elapsed = 0;
+            m_flameEvent.xb = 0;
+            m_flameEvent.efficiency = 0.98;
+            m_flameEvent.flameSpeed = u + SL;
+            // Auto MBT: CA50 at 8 deg after TDC; CA50 is at 0.517 of the burn duration.
+            if (m_engine != nullptr && rpm > 300) {
+                const double omegaDeg = rpm * 6.0;     // deg/s
+                const double adv = 0.517 * tauMean * omegaDeg - 8.0;
+                m_engine->getIgnitionModule()->feedAutoAdvance(
+                    units::angle(std::max(0.0, std::min(50.0, adv)), units::deg));
+            }
+        }
     }
 }
 
@@ -403,7 +435,25 @@ void CombustionChamber::flow(double dt) {
     m_lastTimestepTotalExhaustFlow += exhaustFlow;
     m_lastTimestepTotalIntakeFlow += intakeFlow;
 
-    if (m_lit) {
+    if (m_lit && GasSystem::realThermo()) {
+        FlameEvent &f = m_flameEvent;
+        f.elapsed += dt;
+        const double r = (f.burnTime > 0) ? f.elapsed / f.burnTime : 10.0;
+        const double x = 1 - std::exp(-5.0 * r * r * r);
+        const double dx = x - f.xb;
+        if (dx > 0) {
+            const double n = dx * f.total_n;
+            const double fuelBurned = m_system.react(n * f.efficiency, f.globalMix);
+            const double massFuelBurned = fuelBurned * m_fuel->getMolecularMass();
+            m_system.changeEnergy(massFuelBurned * m_fuel->getEnergyDensity());
+            f.lit_n += n;
+            f.percentageLit = x;
+            m_nBurntFuel += massFuelBurned;
+        }
+        f.xb = x;
+        if (x > 0.999) m_lit = false;
+    }
+    else if (m_lit) {
         CylinderBank *bank = m_head->getCylinderBank();
         const double totalTravel_x = bank->getBore() / 2;
         const double totalTravel_y = volume / bank->boreSurfaceArea();
