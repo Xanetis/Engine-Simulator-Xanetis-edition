@@ -73,6 +73,27 @@ class GasSystem {
         static void setEnthalpyFlow(bool on) { s_enthalpyFlow = on; }
         static bool enthalpyFlow() { return s_enthalpyFlow; }
         double outflowEnergyPerMol(double dn) const;
+
+        // Realistic thermodynamics (C2, cylinder_model >= 1): c_v/R = A + B T, A and B blended
+        // between fresh charge and burned gas by the burned fraction x_b = 1 - 4 p_o2 - p_fuel
+        // (ATG air is 25% O2), e(T) = R (A T + B T^2 / 2) (zero at 0 K as in ATG), p = n R T / V,
+        // gamma = 1 + 1/(A + B T). The burned-gas curve is an effective one (some dissociation).
+        static constexpr double ThermoA_fresh = 2.38, ThermoB_fresh = 4.1e-4;
+        static constexpr double ThermoA_burned = 2.75, ThermoB_burned = 7.0e-4;
+        static void setRealThermo(bool on) { s_realThermo = on; }
+        static bool realThermo() { return s_realThermo; }
+        inline static double burnedFraction(const Mix &mix);
+        inline static double thermoA(const Mix &mix);
+        inline static double thermoB(const Mix &mix);
+        // Internal energy per mol at T, and T from it (either model; mix for the realistic one).
+        inline double energyPerMolAt(double T) const;
+        inline double energyPerMolAt(double T, const Mix &mix) const;
+        inline static double realEnergyPerMol(double T, const Mix &mix);
+        inline static double realTemperature(double e, const Mix &mix);
+        // h / e of this gas (= gamma for constant c_v).
+        inline double enthalpyRatio() const;
+        // Per-mol enthalpy of this gas.
+        inline double enthalpyPerMol() const;
         double gainN(double dn, double E_k_per_mol, const Mix &mix = {});
         void dissipateExcessVelocity();
 
@@ -119,6 +140,7 @@ class GasSystem {
 
         int m_degreesOfFreedom = 5;
         static bool s_enthalpyFlow;
+        static bool s_realThermo;
 
         double m_chokedFlowLimit = 0;
         double m_chokedFlowFactorCached = 0;
@@ -222,6 +244,14 @@ inline double GasSystem::dynamicPressure(double dx, double dy) const {
     // staticPressure * pow(1 + ((hcr - 1) / 2) * machNumber * machNumber, hcr / (hcr - 1)) - 1)
 
     const double x = 1 + ((hcr - 1) / 2) * machNumber_squared;
+    if (s_realThermo) {
+        // (1 + y)^k - 1, k = gamma / (gamma - 1); series for small y.
+        const double y = x - 1, k = hcr / (hcr - 1);
+        const double r = (y < 0.1)
+            ? y * k * (1 + y * (k - 1) / 2 * (1 + y * (k - 2) / 3 * (1 + y * (k - 3) / 4)))
+            : std::pow(x, k) - 1;
+        return staticPressure * r;
+    }
     double x_d;
     switch (m_degreesOfFreedom) {
     case 3:
@@ -245,8 +275,44 @@ inline double GasSystem::mass() const {
     return units::AirMolecularMass * n();
 }
 
+inline double GasSystem::burnedFraction(const Mix &mix) {
+    const double xb = 1 - 4 * mix.p_o2 - mix.p_fuel;
+    return (xb < 0) ? 0 : (xb > 1 ? 1 : xb);
+}
+
+inline double GasSystem::thermoA(const Mix &mix) {
+    return ThermoA_fresh + (ThermoA_burned - ThermoA_fresh) * burnedFraction(mix);
+}
+
+inline double GasSystem::thermoB(const Mix &mix) {
+    return ThermoB_fresh + (ThermoB_burned - ThermoB_fresh) * burnedFraction(mix);
+}
+
+inline double GasSystem::realEnergyPerMol(double T, const Mix &mix) {
+    return constants::R * T * (thermoA(mix) + 0.5 * thermoB(mix) * T);
+}
+
+inline double GasSystem::realTemperature(double e, const Mix &mix) {
+    // R (A T + B T^2 / 2) = e  ->  T = (sqrt(A^2 + 2 B e / R) - A) / B, written stably.
+    const double A = thermoA(mix), B = thermoB(mix);
+    const double q = 2 * B * e / constants::R;
+    if (q <= 0) return 0;
+    return q / (B * (std::sqrt(A * A + q) + A));
+}
+
+inline double GasSystem::energyPerMolAt(double T) const {
+    return energyPerMolAt(T, m_state.mix);
+}
+
+inline double GasSystem::energyPerMolAt(double T, const Mix &mix) const {
+    return s_realThermo ? realEnergyPerMol(T, mix) : 0.5 * T * constants::R * m_degreesOfFreedom;
+}
+
 inline double GasSystem::pressure() const {
     const double volume = this->volume();
+    if (s_realThermo) {
+        return (volume != 0) ? n() * constants::R * temperature() / volume : 0;
+    }
     return (volume != 0)
         ? kineticEnergy() / (0.5 * m_degreesOfFreedom * volume)
         : 0;
@@ -254,7 +320,18 @@ inline double GasSystem::pressure() const {
 
 inline double GasSystem::temperature() const {
     if (n() == 0) return 0;
+    else if (s_realThermo) return realTemperature(kineticEnergy() / n(), m_state.mix);
     else return kineticEnergy() / (0.5 * m_degreesOfFreedom * n() * constants::R);
+}
+
+inline double GasSystem::enthalpyRatio() const {
+    if (!s_realThermo) return heatCapacityRatio(m_degreesOfFreedom);
+    if (n() <= 0 || kineticEnergy() <= 0) return 1.0 + 1.0 / thermoA(m_state.mix);
+    return 1.0 + constants::R * temperature() * n() / kineticEnergy();
+}
+
+inline double GasSystem::enthalpyPerMol() const {
+    return (n() > 0) ? kineticEnergyPerMol() * enthalpyRatio() : 0.0;
 }
 
 inline double GasSystem::velocity_x() const {
@@ -288,6 +365,7 @@ inline double GasSystem::n_o2() const {
 }
 
 inline double GasSystem::heatCapacityRatio() const {
+    if (s_realThermo) return 1.0 + 1.0 / (thermoA(m_state.mix) + thermoB(m_state.mix) * temperature());
     return heatCapacityRatio(m_degreesOfFreedom);
 }
 

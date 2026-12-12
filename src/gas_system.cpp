@@ -18,8 +18,10 @@ void GasSystem::initialize(double P, double V, double T, const Mix &mix, int deg
     m_degreesOfFreedom = degreesOfFreedom;
     m_state.n_mol = P * V / (constants::R * T);
     m_state.V = V;
-    m_state.E_k = T * (0.5 * degreesOfFreedom * m_state.n_mol * constants::R);
     m_state.mix = mix;
+    m_state.E_k = s_realThermo
+        ? energyPerMolAt(T) * m_state.n_mol
+        : T * (0.5 * degreesOfFreedom * m_state.n_mol * constants::R);
     m_state.momentum[0] = m_state.momentum[1] = 0;
 
     const double hcr = heatCapacityRatio();
@@ -29,8 +31,10 @@ void GasSystem::initialize(double P, double V, double T, const Mix &mix, int deg
 
 void GasSystem::reset(double P, double T, const Mix &mix) {
     m_state.n_mol = P * volume() / (constants::R * T);
-    m_state.E_k = T * (0.5 * m_degreesOfFreedom * m_state.n_mol * constants::R);
     m_state.mix = mix;
+    m_state.E_k = s_realThermo
+        ? energyPerMolAt(T) * m_state.n_mol
+        : T * (0.5 * m_degreesOfFreedom * m_state.n_mol * constants::R);
     m_state.momentum[0] = m_state.momentum[1] = 0;
 }
 
@@ -55,10 +59,12 @@ void GasSystem::changeVolume(double dV) {
 }
 
 void GasSystem::changePressure(double dP) {
+    if (s_realThermo) { m_state.E_k += dP * volume() * (thermoA(m_state.mix) + thermoB(m_state.mix) * temperature()); return; }
     m_state.E_k += dP * volume() * m_degreesOfFreedom * 0.5;
 }
 
 void GasSystem::changeTemperature(double dT) {
+    if (s_realThermo) { m_state.E_k += dT * n() * constants::R * (thermoA(m_state.mix) + thermoB(m_state.mix) * temperature()); return; }
     m_state.E_k += dT * 0.5 * m_degreesOfFreedom * n() * constants::R;
 }
 
@@ -77,6 +83,7 @@ void GasSystem::injectFuel(double n) {
 }
 
 void GasSystem::changeTemperature(double dT, double n) {
+    if (s_realThermo) { m_state.E_k += dT * n * constants::R * (thermoA(m_state.mix) + thermoB(m_state.mix) * temperature()); return; }
     m_state.E_k += dT * 0.5 * m_degreesOfFreedom * n * constants::R;
 }
 
@@ -230,12 +237,13 @@ double GasSystem::flowRate(
 }
 
 bool GasSystem::s_enthalpyFlow = false;
+bool GasSystem::s_realThermo = false;
 
 double GasSystem::outflowEnergyPerMol(double dn) const {
     const double n0 = n();
     if (n0 <= 0 || dn <= 0) return kineticEnergyPerMol();
     const double x = std::min(dn / n0, 1.0);
-    const double g = heatCapacityRatio();
+    const double g = enthalpyRatio();   // first order: h per mol exactly
     double f;   // 1 - (1 - x)^g
     if (x < 0.05) {
         f = x * (g - x * (g * (g - 1) / 2) * (1 - x * (g - 2) / 3));
@@ -557,7 +565,8 @@ double GasSystem::flow(double k_flow, double dt, double P_env, double T_env, con
 
     if (flow < 0) {
         const double bulk_E_k_0 = bulkKineticEnergy();
-        gainN(-flow, kineticEnergyPerMol(T_env, m_degreesOfFreedom) * (s_enthalpyFlow ? heatCapacityRatio() : 1.0), mix);
+        const double e_env = energyPerMolAt(T_env, mix);
+        gainN(-flow, s_enthalpyFlow ? e_env + constants::R * T_env : e_env, mix);
         const double bulk_E_k_1 = bulkKineticEnergy();
 
         m_state.E_k += (bulk_E_k_1 - bulk_E_k_0);
@@ -602,6 +611,12 @@ double GasSystem::pressureEquilibriumMaxFlow(const GasSystem *b) const {
 }
 
 double GasSystem::pressureEquilibriumMaxFlow(double P_env, double T_env) const {
+    if (s_realThermo) {
+        // Moles to move (at this gas's T when flowing out, at T_env when flowing in) for p = P_env.
+        const double T = temperature();
+        const double T_ref = (pressure() > P_env) ? T : T_env;
+        return (n() * T - P_env * volume() / constants::R) / T_ref;
+    }
     if (pressure() > P_env) {
         return -(P_env * (0.5 * m_degreesOfFreedom * volume()) - kineticEnergy()) / kineticEnergyPerMol();
     }

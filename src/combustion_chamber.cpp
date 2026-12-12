@@ -293,8 +293,16 @@ void CombustionChamber::flow(double dt) {
             const double eS = m_revE / m_revN;
             const double eF = (nR - nS > 1e-12) ? std::max(0.0, (ER - nS * eS) / (nR - nS)) : eS;
             const double dS = std::min(intakeFlow, nS);
-            const double actual = dS * eS + (intakeFlow - dS) * eF;
-            const double dE = actual - intakeFlow * runnerE_perMol;
+            // Per-mol energy a transfer carries for gas with internal energy e per mol.
+            const GasSystem::Mix runnerMix = m_intakeRunnerAndManifold.mix();
+            auto carried = [&runnerMix](double e) {
+                if (!GasSystem::enthalpyFlow()) return e;
+                const double T = GasSystem::realThermo()
+                    ? GasSystem::realTemperature(e, runnerMix) : e / (2.5 * constants::R);
+                return e + constants::R * T;
+            };
+            const double actual = dS * carried(eS) + (intakeFlow - dS) * carried(eF);
+            const double dE = actual - intakeFlow * carried(runnerE_perMol);
             m_intakeRunnerAndManifold.changeEnergy(-dE);
             m_system.changeEnergy(dE);
             m_revN = nS - dS;

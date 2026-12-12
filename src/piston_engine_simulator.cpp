@@ -48,6 +48,7 @@ void PistonEngineSimulator::loadSimulation(Engine *engine, Vehicle *vehicle, Tra
     m_transmission = transmission;
 
     GasSystem::setEnthalpyFlow(engine != nullptr && engine->getCylinderModel() >= 1);
+    GasSystem::setRealThermo(engine != nullptr && engine->getCylinderModel() >= 1);
 
     const int crankCount = m_engine->getCrankshaftCount();
     const int cylinderCount = m_engine->getCylinderCount();
@@ -546,7 +547,7 @@ void PistonEngineSimulator::couplePipeRunners(ExhaustSystem *exhaust, double dt)
             [&](int i, double dn) {
                 // (Runners already lost their share in GasSystem::flow; with enthalpy flow the
                 // housing gets enthalpy, gamma * e per mol.)
-                const double g = GasSystem::enthalpyFlow() ? runners[i].hcr : 1.0;
+                const double g = GasSystem::enthalpyFlow() ? runners[i].gas->enthalpyRatio() : 1.0;
                 if (dn > 0) housing->gainN(dn, g * runnerEPerMol[i], runners[i].gas->mix());
                 else if (dn < 0) housing->loseN(-dn, GasSystem::enthalpyFlow() ? housing->outflowEnergyPerMol(-dn) : housingEPerMol);
             });
