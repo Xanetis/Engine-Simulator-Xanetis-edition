@@ -1,6 +1,7 @@
 #include "../include/exhaust_system.h"
 
 #include "../include/units.h"
+#include <cstdlib>
 #include "../include/pipe_solver.h"
 #include "../include/pipe_network.h"
 #include "../include/forced_induction.h"
@@ -138,6 +139,10 @@ void ExhaustSystem::buildPipeNetwork(const std::vector<CylinderLink> &cylinders)
     if (m_pipe == nullptr || m_pipeLayout <= 0 || cylinders.empty()) return;
     // The main pipe's parameters (diameter, sections, cell size, ...) from the single pipe.
     PipeSolver::Parameters base = m_pipe->getParameters();
+    // Main pipes (after the collector / per cylinder) may use coarser cells than the primaries
+    // (test switch ESPIPEDXMAIN=<m>, real-time study R3).
+    PipeSolver::Parameters mainBase = base;
+    if (const char *dxm = std::getenv("ESPIPEDXMAIN")) mainBase.dx = std::max(0.005, std::atof(dxm));
     PipeNetwork *net = new PipeNetwork;
     int maxChamber = 0;
     for (const CylinderLink &c : cylinders) maxChamber = std::max(maxChamber, c.chamber);
@@ -174,7 +179,7 @@ void ExhaustSystem::buildPipeNetwork(const std::vector<CylinderLink> &cylinders)
             net->connect(node, i, false);
             m_netInletOfChamber[c.chamber] = i;
         }
-        PipeSolver::Parameters main = base;
+        PipeSolver::Parameters main = mainBase;
         main.head = PipeSolver::End::External; main.tail = PipeSolver::End::Outlet;
         net->connect(node, net->addPipe(main), true);
     }
@@ -190,7 +195,7 @@ void ExhaustSystem::buildPipeNetwork(const std::vector<CylinderLink> &cylinders)
             net->connect(head, ip, false);
             m_netInletOfChamber[c.chamber] = ip;
             if (balance) {
-                PipeSolver::Parameters a = shifted(base, 0, m_balanceAt), b = shifted(base, m_balanceAt, base.length);
+                PipeSolver::Parameters a = shifted(mainBase, 0, m_balanceAt), b = shifted(mainBase, m_balanceAt, base.length);
                 a.head = PipeSolver::End::External; a.tail = PipeSolver::End::External;
                 b.head = PipeSolver::End::External; b.tail = PipeSolver::End::Outlet;
                 const int ia = net->addPipe(a), ib = net->addPipe(b);
@@ -201,7 +206,7 @@ void ExhaustSystem::buildPipeNetwork(const std::vector<CylinderLink> &cylinders)
                 balanceNodes.push_back(mid);
             }
             else {
-                PipeSolver::Parameters m = base;
+                PipeSolver::Parameters m = mainBase;
                 m.head = PipeSolver::End::External; m.tail = PipeSolver::End::Outlet;
                 net->connect(head, net->addPipe(m), true);
             }
