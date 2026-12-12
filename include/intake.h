@@ -55,6 +55,9 @@ class Intake : public Part {
 
         void process(double dt);
 
+        // The carburetted mixture this intake delivers at full flow (fuel + air).
+        GasSystem::Mix carburettedMix() const;
+
         inline double getRunnerFlowRate() const { return m_runnerFlowRate; }
         inline double getThrottlePlatePosition() const { return m_idleThrottlePlatePosition * m_throttle; }
         inline double getRunnerLength() const { return m_runnerLength; }

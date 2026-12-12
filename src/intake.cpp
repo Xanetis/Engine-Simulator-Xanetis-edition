@@ -96,6 +96,18 @@ PipeSolver *Intake::getRunnerPipe(int chamber) const {
     return (chamber >= 0 && chamber < (int)m_runnerPipes.size()) ? m_runnerPipes[chamber] : nullptr;
 }
 
+GasSystem::Mix Intake::carburettedMix() const {
+    const bool real = GasSystem::realThermo();
+    const double o2InAir = real ? 0.21 : 0.25;
+    const double ideal_afr = real ? (m_molecularAfr / 1.15) / o2InAir : 0.8 * m_molecularAfr * 4;
+    const double p_air = ideal_afr / (1 + ideal_afr);
+    GasSystem::Mix m;
+    m.p_fuel = 1 - p_air;
+    m.p_inert = p_air * (1 - o2InAir);
+    m.p_o2 = p_air * o2InAir;
+    return m;
+}
+
 void Intake::process(double dt) {
     // C5 (Xan & Claude): with the realistic cylinder model, air is 21% O2 (ATG: 25%, which
     // carries ~19% more oxygen and energy per mol) and the carburetted mixture is lambda 0.87.

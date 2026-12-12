@@ -14,7 +14,9 @@
 //   head flow tables scaled from the valve sizes, idle plate 0.9983 (~1450-1500 rpm).
 // Physics: cylinder_model 1 (enthalpy flow, c_v(T, burned fraction), Hohenberg + port heat loss,
 //   Wiebe burn with auto MBT, FMEP friction, 21% O2 air) and exhaust physics 2 with layout 1
-//   (two primaries into one collector). max_burning_efficiency and the timing curve are not used.
+//   (two primaries into one collector). Intake runner pipes (physics_runners 1) fit the real dyno better
+//   (RMS 1.97 -> 1.43 Nm) but stall the engine after a throttle blip (reversion into the 0.6 L plenum):
+//   off until that is solved. max_burning_efficiency and the timing curve are not used.
 
 import "engine_sim.mr"
 
@@ -236,7 +238,7 @@ public node suzuki_gs500e {
         plenum_cross_section_area: 20.0 * units.cm2, // [est]
         intake_flow_rate: k_carb(340.0),             // [est] airbox + carbs
         runner_flow_rate: k_carb(300.0),             // [est]
-        runner_length: 5.0 * units.inch,             // [est]
+        runner_length: 5.0 * units.inch, physics_runners: 0,             // [est]
         idle_flow_rate: k_carb(0.0),
         idle_throttle_plate_position: 0.9983,
         velocity_decay: 0.5

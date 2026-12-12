@@ -271,6 +271,25 @@ void PistonEngineSimulator::placeAndInitialize() {
         exhaust->buildPipeNetwork(links);
     }
 
+    // Realistic cylinder model (Xan & Claude): start primed, i.e. intake and cylinders hold the
+    // carburetted mixture, as after a pump of the throttle or with the choke. ATG starts them
+    // filled with inert gas, which takes seconds of cranking to purge; with pure air instead, a big
+    // plenum (Hemi, 3 L) still stays too lean to ignite (lambda > 1.9) for ~3 s at cranking flow.
+    if (m_engine->getCylinderModel() >= 1) {
+        for (int j = 0; j < m_engine->getCylinderCount(); ++j) {
+            CombustionChamber *chamber = m_engine->getChamber(j);
+            Intake *intake = chamber->getCylinderHead()->getIntake(chamber->getPiston()->getCylinderIndex());
+            const GasSystem::Mix mix = intake->carburettedMix();
+            chamber->m_intakeRunnerAndManifold.reset(
+                chamber->m_intakeRunnerAndManifold.pressure(), units::celcius(25.0), mix);
+            chamber->m_system.reset(chamber->m_system.pressure(), units::celcius(25.0), mix);
+        }
+        for (int k = 0; k < m_engine->getIntakeCount(); ++k) {
+            Intake *intake = m_engine->getIntake(k);
+            intake->m_system.reset(intake->m_system.pressure(), units::celcius(25.0), intake->carburettedMix());
+        }
+    }
+
     // Intake runners as 1D pipes (Xan & Claude, D2): realistic cylinder model only. The pipe
     // runs from the plenum (open end) to the head port; the lumped runner keeps the port volume.
     if (m_engine->getCylinderModel() >= 1) {

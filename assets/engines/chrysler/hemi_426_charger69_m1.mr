@@ -11,8 +11,8 @@
 //   muffler, as on the engine dyno): ~580-607 Nm @ 3500-4000, 594 @ 4500, 589 @ 5000, 522 @ 6000,
 //   455 PS - between the two sources.
 // Knobs [est]: head port 60 cc (the rest of the port is in the runner pipe), runner 13.8",
-//   head flow x1.15, 2 x 625 cfm AFB (k_carb 1250), idle plate 0.9958 (~1200 rpm, lumpy;
-//   a more closed plate stalls - big overlap).
+//   head flow x1.15, 2 x 625 cfm AFB (k_carb 1250), idle plate 0.9965 (~1040 rpm; 0.997 stalls: at idle ~60% of the charge is
+//   residual gas with this overlap and manifold vacuum - real ~920 rpm).
 // Original header (pipes version):
 // Chrysler 426 Street Hemi - 1969 Dodge Charger R/T, 4-speed - "pipes" version
 // Xan & Claude. Same engine as hemi_426_charger69.mr, but the exhaust uses the
@@ -287,7 +287,7 @@ public node chrysler_426_street_hemi {
         runner_flow_rate: k_carb(320.0),              // [est]
         runner_length: 13.8 * units.inch, physics_runners: 1,             // [est] dual-plane
         idle_flow_rate: k_carb(0.0),
-        idle_throttle_plate_position: 0.9958, // ~920 rpm idle
+        idle_throttle_plate_position: 0.9965, // ~920 rpm idle
         velocity_decay: 0.5
     )
 
