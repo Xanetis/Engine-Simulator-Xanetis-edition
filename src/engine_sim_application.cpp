@@ -835,6 +835,23 @@ void EngineSimApplication::processEngineInput() {
         m_infoCluster->setLogMessage("[,] - Set render layer to " + std::to_string(getViewParameters().Layer0));
     }
 
+    // Gas-dynamics pipe sound (Xan & Claude): synthesizer -> pipe -> half and half.
+    if (m_engine.ProcessKeyDown(ysKey::Code::P)) {
+        if (!m_simulator->synthesizer().hasPipeAudio()) {
+            m_infoCluster->setLogMessage("[P] - No gas-dynamics pipe in this engine (exhaust physics: 1 or 2)");
+        }
+        else {
+            Synthesizer::AudioParameters audioParams = m_simulator->synthesizer().getAudioParameters();
+            audioParams.pipeMix = (audioParams.pipeMix <= 0.0f) ? 1.0f
+                : (audioParams.pipeMix >= 1.0f) ? 0.5f : 0.0f;
+            m_simulator->synthesizer().setAudioParameters(audioParams);
+            m_infoCluster->setLogMessage(
+                (audioParams.pipeMix <= 0.0f) ? "[P] - Sound: synthesizer (impulse response)"
+                : (audioParams.pipeMix >= 1.0f) ? "[P] - Sound: gas-dynamics pipe"
+                : "[P] - Sound: pipe and synthesizer, half and half");
+        }
+    }
+
     if (m_engine.ProcessKeyDown(ysKey::Code::F5)) {
         if (m_audioRecording) stopAudioRecording();
         else startAudioRecording();

@@ -341,16 +341,10 @@ namespace {
         g_profSimTime += dt;
 
         if (c.pipeTap) {
-            std::vector<float> p, q, sumP, sumQ;
-            for (int i = 0; i < c.engine->getExhaustSystemCount(); ++i) {
-                ExhaustSystem *ex = c.engine->getExhaustSystem(i);
-                if (!ex->hasPipe()) continue;
-                ex->takePipeAudio(p, q);
-                if (sumP.empty()) { sumP = p; sumQ = q; }
-                else for (size_t k = 0; k < std::min(p.size(), sumP.size()); ++k) { sumP[k] += p[k]; sumQ[k] += q[k]; }
-            }
-            c.pipeP.insert(c.pipeP.end(), sumP.begin(), sumP.end());
-            c.pipeQ.insert(c.pipeQ.end(), sumQ.begin(), sumQ.end());
+            const std::vector<float> &p = c.sim->getFramePipePressure();
+            const std::vector<float> &q = c.sim->getFramePipeFlux();
+            c.pipeP.insert(c.pipeP.end(), p.begin(), p.end());
+            c.pipeQ.insert(c.pipeQ.end(), q.begin(), q.end());
         }
 
         int16_t buf[4096];

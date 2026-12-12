@@ -35,6 +35,11 @@ class PistonEngineSimulator : public Simulator {
 
         virtual double getTotalExhaustFlow() const;
         void endFrame();
+
+        // Tailpipe sound of the last frame (summed over the exhausts with a gas-dynamics pipe):
+        // pressure at 1 m [Pa] and volume flux [m^3/s], one sample per fluid step.
+        const std::vector<float> &getFramePipePressure() const { return m_framePipeP; }
+        const std::vector<float> &getFramePipeFlux() const { return m_framePipeQ; }
         virtual void destroy() override;
 
         void setFluidSimulationSteps(int steps) { m_fluidSimulationSteps = steps; }
@@ -106,6 +111,8 @@ class PistonEngineSimulator : public Simulator {
         class PipeWorkers *m_pipeWorkers = nullptr;
         void startPipeWorkers();
         void stopPipeWorkers();
+        void collectPipeAudio();
+        std::vector<float> m_framePipeP, m_framePipeQ, m_pipeAudioP, m_pipeAudioQ;
 };
 
 #endif /* ATG_ENGINE_SIM_PISTON_ENGINE_SIMULATOR_H */

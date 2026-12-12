@@ -84,7 +84,8 @@ You need Visual Studio 2022 or newer with "Desktop development with C++" (CMake 
 
 Pick the engine in `run\assets\main.mr` (one active `import` line). Controls are the original ones
 (A ignition, S starter, Q/W/E/R throttle, arrows gears, Shift clutch, D dyno, H hold, Z + wheel volume,
-Enter reload) plus **F5 = start/stop WAV recording**.
+Enter reload) plus **F5 = start/stop WAV recording** and **P = sound source** for engines with a gas-dynamics
+pipe (synthesizer -> pipe -> half and half).
 
 Turbo in an engine script:
 ```
@@ -124,7 +125,7 @@ Known limitation: the computed pipe impulse response rings for only ~6 ms with a
 ~10 ms attack and ~35-60 ms ring for the recorded open exhausts, so single pulses sound like a rod hitting
 concrete.
 
-### Pipe gas dynamics (experimental, harness only for now)
+### Pipe gas dynamics (experimental)
 
 A 1D gas-dynamics model of the exhaust pipe (Euler equations, MUSCL-Hancock + HLLC, wall friction and heat,
 radiating open end), validated against analytic cases (shock tube, pipe resonances, open-end reflection,
@@ -149,9 +150,13 @@ Performance: the pipe solver runs its hot loops with AVX2 (same results as the s
 main pipes of a network use 3 cm cells (primaries 1.5 cm), and the pipes run on worker threads, pipelined with the
 cylinders' valve flows (results identical to a single-threaded run; `ESPIPETHREADS=<n>`, 0 = no threads). Main
 thread load for real time on a Ryzen 7 5800X3D: GS500E model 1 with its 2-1 pipe ~45% of a core, the 426 Hemi model 1
-with 4-1 exhaust and intake pipes ~102% (not quite real time yet). The pipe sound is not yet routed to the app's
-audio: render it with the harness, `ESPIPEWAV=<prefix>` writes `<prefix>.wav` (the WAV given as the third harness
-argument is the app's own synthesizer output). Power with `physics: 2` differs from the
+with 4-1 exhaust and intake pipes ~102% (not quite real time yet).
+
+Pipe sound: the tailpipe radiates as a monopole (pressure 1 m away from the volume flux out of the pipe end, summed
+over the exhausts). In the app, **P** switches the sound between the synthesizer (ATG's impulse responses driven by
+the exhaust port pressure, the default), the pipe sound and half and half; it is resampled from the fluid rate to
+44.1 kHz and has its own slow limiter (no pumping within a cycle). In the harness `ESPIPEMIX=<0..1>` sets the same
+mix for the WAV given as the third argument, `ESPIPEWAV=<prefix>` writes the raw pipe sound offline. Power with `physics: 2` differs from the
 default model by a few percent (turbo engines may need their boost curves recalibrated).
 
 ### Headless rendering
@@ -173,7 +178,10 @@ crank-angle trace, `ESPROF=1` where the time goes (share of a core per part of t
 
 - Windows only, like the original.
 - The forced induction model is driven by curves, not compressor maps. By default exhaust acoustics are a 1D
-  linear model plus rasp and afterfire as effects; the gas-dynamics pipe (above) is experimental and harness-only.
+  linear model plus rasp and afterfire as effects; the gas-dynamics pipe (above) is experimental.
+- In the harness, the synthesizer's noise and the cycle-to-cycle combustion randomness share `rand()` on one thread,
+  so changing how audio is rendered (e.g. the pipe sound input) changes the random cycle variation of later runs
+  (statistically the same). In the app the synthesizer runs on its own thread.
 - ATG's cylinder model tends to overestimate naturally aspirated torque; some engines are calibrated to real
   figures (explained in their headers). The realistic cylinder model is experimental: it starts primed (intake and
   cylinders hold the carburetted mixture), engines with big valve overlap idle somewhat high (the Hemi ~1040 rpm,

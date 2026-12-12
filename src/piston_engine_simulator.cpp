@@ -1020,9 +1020,43 @@ double PistonEngineSimulator::getTotalExhaustFlow() const {
     return totalFlow;
 }
 
+void PistonEngineSimulator::collectPipeAudio() {
+    // The tailpipe sound of every exhaust with a gas-dynamics pipe, summed, one sample per fluid
+    // step; handed to the synthesizer (its pipe input) and kept for the harness.
+    m_framePipeP.clear();
+    m_framePipeQ.clear();
+    if (m_engine == nullptr) return;
+    bool any = false;
+    for (int i = 0; i < m_engine->getExhaustSystemCount(); ++i) {
+        ExhaustSystem *ex = m_engine->getExhaustSystem(i);
+        if (!ex->hasPipe()) continue;
+        ex->takePipeAudio(m_pipeAudioP, m_pipeAudioQ);
+        if (!any) {
+            m_framePipeP.swap(m_pipeAudioP);
+            m_framePipeQ.swap(m_pipeAudioQ);
+            any = true;
+        }
+        else {
+            const size_t n = std::min(m_pipeAudioP.size(), m_framePipeP.size());
+            for (size_t k = 0; k < n; ++k) {
+                m_framePipeP[k] += m_pipeAudioP[k];
+                m_framePipeQ[k] += m_pipeAudioQ[k];
+            }
+        }
+    }
+    if (!any) return;
+
+    const double rate = getFluidSimulationFrequency();
+    if (!synthesizer().hasPipeAudio() || synthesizer().getPipeAudioRate() != rate) {
+        synthesizer().setPipeAudioInput(true, rate);
+    }
+    synthesizer().writePipeAudio(m_framePipeP.data(), (int)m_framePipeP.size());
+}
+
 void PistonEngineSimulator::endFrame() {
     // Pipe work still running on the workers finishes before anything reads its results.
     if (m_pipeWorkers != nullptr) m_pipeWorkers->waitDone();
+    collectPipeAudio();
     Simulator::endFrame();
 
     if (m_engine == nullptr) {

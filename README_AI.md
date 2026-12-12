@@ -85,8 +85,17 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   operation: `pipetest simdcheck` must report 0 differing cells. Network main pipes default to 3 cm cells
   (`ESPIPEDXMAIN` overrides). Coupling solve: derivative-guided first bracket + Illinois, tolerance 1e-6 kg/s
   (`ESCOUPLETOL`). `ESPROF=1` in eshead prints the breakdown. Model 1 starts primed (`Intake::carburettedMix`).
-- Harness WAV (third argument) is the synthesizer output (IR from the engine file driven by the exhaust port
-  pressure), NOT the pipe sound; the pipe sound comes only from `ESPIPEWAV` (not in the app yet).
+- Pipe sound in the app (R6): `PistonEngineSimulator::collectPipeAudio()` (in `endFrame`, after the workers are
+  drained) sums `ExhaustSystem::takePipeAudio` over the exhausts, keeps it for the harness
+  (`getFramePipePressure/Flux`) and writes it to `Synthesizer::writePipeAudio` (streaming windowed sinc, fluid rate
+  -> 44.1 kHz, own ring buffer consumed together with the input channels; the render takes the shorter of the two).
+  Mixed after the leveler by `AudioParameters::pipeMix` (key P, `ESPIPEMIX`), `pipeGain` 400 counts/Pa, slow
+  limiter at 0.8 x leveler target. With pipeMix 0 the synthesizer output is unchanged, except that its render
+  chunks follow the pipe ring (a few samples later).
+- Harness WAV (third argument) is the app's output: synthesizer, or the pipe mix with `ESPIPEMIX`; `ESPIPEWAV`
+  writes the raw pipe sound offline. In the harness synth noise and combustion randomness share `rand()` (one
+  thread): render chunking changes later cycle variation; compare physics bitwise only between runs with the same
+  audio path.
 - Exhaust sound: presets and included engines use ATG's recorded IRs via `exhaust_pipe(impulse_response: ...)`.
   The geometry-computed IR (`pipe_impulse_response`, default of `exhaust_pipe` when no IR is given) is experimental:
   its pulse attack (~1.4 ms) and ring (~6 ms) are far shorter than recorded open exhausts (~10 ms / 35-60 ms),

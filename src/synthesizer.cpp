@@ -5,6 +5,8 @@
 
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
+#include <algorithm>
 
 #undef min
 #undef max
@@ -92,6 +94,66 @@ void Synthesizer::initialize(const Parameters &p) {
     for (int i = 0; i < m_audioBufferSize; ++i) {
         m_audioBuffer.write(0);
     }
+
+    m_pipeEnabled = false;
+}
+
+void Synthesizer::setPipeAudioInput(bool enabled, double sampleRate) {
+    std::lock_guard<std::mutex> lock(m_lock0);
+    m_pipeEnabled = enabled && sampleRate > 0;
+    if (!m_pipeEnabled) return;
+
+    // Windowed sinc (Blackman), cutoff 0.45 of the lower of the two rates.
+    m_pipeStep = sampleRate / m_audioSampleRate;
+    const double fc = 0.45 * std::min(sampleRate, (double)m_audioSampleRate) / sampleRate;
+    const double pi = 3.14159265358979323846;
+    const int L = PipeTaps;
+    m_pipeKernel.assign((size_t)(PipePhases + 1) * 2 * L, 0.0f);
+    for (int ph = 0; ph <= PipePhases; ++ph) {
+        const double frac = (double)ph / PipePhases;
+        for (int t = 0; t < 2 * L; ++t) {
+            const double u = frac + (L - 1) - t;     // output position minus tap position
+            const double a = 2 * pi * fc * u;
+            const double sinc = (std::abs(a) < 1e-12) ? 1.0 : std::sin(a) / a;
+            const double w = 0.5 + u / (2.0 * L);
+            const double win = 0.42 - 0.5 * std::cos(2 * pi * w) + 0.08 * std::cos(4 * pi * w);
+            m_pipeKernel[(size_t)ph * 2 * L + t] = (float)(2 * fc * sinc * win);
+        }
+    }
+    m_pipeHistory.assign(L, 0.0f);
+    m_pipePos = L;
+    m_pipeAudio.destroy();
+    m_pipeAudio.initialize(m_inputBufferSize);
+    m_pipeTransfer.assign(m_inputBufferSize, 0.0f);
+    m_pipeEnvelope = 0.0;
+    m_pipeRelease = std::exp(-1.0 / (1.0 * m_audioSampleRate));   // ~1 s
+
+    if (const char *mix = std::getenv("ESPIPEMIX")) {
+        m_audioParameters.pipeMix = std::max(0.0f, std::min(1.0f, (float)std::atof(mix)));
+    }
+}
+
+void Synthesizer::writePipeAudio(const float *pressure, int count) {
+    if (!m_pipeEnabled) return;
+    const int L = PipeTaps;
+    m_pipeHistory.insert(m_pipeHistory.end(), pressure, pressure + count);
+    while (true) {
+        const double i0d = std::floor(m_pipePos);
+        const long long i0 = (long long)i0d;
+        if (i0 + L >= (long long)m_pipeHistory.size()) break;
+        const int ph = (int)std::lround((m_pipePos - i0d) * PipePhases);
+        const float *h = &m_pipeKernel[(size_t)ph * 2 * L];
+        const float *x = &m_pipeHistory[(size_t)(i0 - L + 1)];
+        float acc = 0;
+        for (int t = 0; t < 2 * L; ++t) acc += h[t] * x[t];
+        m_pipeAudio.write(acc);
+        m_pipePos += m_pipeStep;
+    }
+    const long long drop = (long long)std::floor(m_pipePos) - L + 1;
+    if (drop > 0) {
+        m_pipeHistory.erase(m_pipeHistory.begin(), m_pipeHistory.begin() + drop);
+        m_pipePos -= (double)drop;
+    }
 }
 
 void Synthesizer::initializeImpulseResponse(
@@ -134,6 +196,8 @@ void Synthesizer::endAudioRenderingThread() {
 
 void Synthesizer::destroy() {
     m_audioBuffer.destroy();
+    m_pipeAudio.destroy();
+    m_pipeEnabled = false;
 
     for (int i = 0; i < m_inputChannelCount; ++i) {
         m_inputChannels[i].data.destroy();
@@ -215,6 +279,9 @@ void Synthesizer::endInputBlock() {
     for (int i = 0; i < m_inputChannelCount; ++i) {
         m_inputChannels[i].data.removeBeginning(m_inputSamplesRead);
     }
+    if (m_pipeEnabled) {
+        m_pipeAudio.removeBeginning(m_inputSamplesRead);
+    }
 
     if (m_inputChannelCount != 0) {
         m_latency = m_inputChannels[0].data.size();
@@ -244,9 +311,13 @@ void Synthesizer::renderAudio() {
         return !m_run || (inputAvailable && !m_processed);
     });
 
-    const int n = std::min(
+    int n = std::min(
         std::max(0, 2000 - (int)m_audioBuffer.size()),
         (int)m_inputChannels[0].data.size());
+    if (m_pipeEnabled) {
+        n = std::min(n, (int)m_pipeAudio.size());
+        m_pipeAudio.read(n, m_pipeTransfer.data());
+    }
 
     for (int i = 0; i < m_inputChannelCount; ++i) {
         m_inputChannels[i].data.read(n, m_inputChannels[i].transferBuffer);
@@ -361,6 +432,19 @@ int16_t Synthesizer::renderAudio(int inputSample) {
     m_levelingFilter.p_target = m_audioParameters.levelerTarget;
     float v_leveled =
         m_levelingFilter.f(signal) * m_audioParameters.volume * m_audioParameters.engineVolume;
+
+    // Pipe sound: fixed gain, then a slow limiter (instant attack, ~1 s release, attenuation
+    // only) so that loud engines fit without pumping within a cycle; quiet running stays quiet.
+    if (m_pipeEnabled && m_audioParameters.pipeMix > 0.0f) {
+        const double x = (double)m_pipeTransfer[inputSample] * m_audioParameters.pipeGain;
+        m_pipeEnvelope = std::max(std::abs(x), m_pipeEnvelope * m_pipeRelease);
+        const double ceiling = 0.8 * m_audioParameters.levelerTarget;
+        const double g = (m_pipeEnvelope > ceiling) ? ceiling / m_pipeEnvelope : 1.0;
+        const float pipe = (float)(x * g)
+            * m_audioParameters.volume * m_audioParameters.engineVolume;
+        const float mix = m_audioParameters.pipeMix;
+        v_leveled = (1.0f - mix) * v_leveled + mix * pipe;
+    }
 
     if (m_turboEnabled && m_auxChannelCount >= 1 + TurboSound::ControlCount) {
         const int c0 = m_audioChannelCount + 1;

@@ -16,6 +16,7 @@
 #include <mutex>
 #include <atomic>
 #include <condition_variable>
+#include <vector>
 
 class Synthesizer {
     public:
@@ -34,6 +35,12 @@ class Synthesizer {
             // Stem levels (Xan & Claude): engine and turbo layer, after leveling.
             float engineVolume = 1.0f;
             float turboVolume = 1.0f;
+
+            // Gas-dynamics pipe sound (Xan & Claude): share of it in the output (0 = the
+            // synthesizer only, 1 = the pipe only) and its gain (output counts per pascal at 1 m,
+            // before its own slow limiter).
+            float pipeMix = 0.0f;
+            float pipeGain = 400.0f;
         };
 
         struct Parameters {
@@ -112,6 +119,14 @@ class Synthesizer {
         AudioParameters getAudioParameters();
         void setAudioParameters(const AudioParameters &params);
 
+        // Pipe sound input (Xan & Claude): the tailpipe pressure at 1 m [Pa] at the fluid rate,
+        // written once per frame (after the pipe workers are drained, before endInputBlock).
+        // Resampled to the audio rate (windowed sinc) and mixed after the leveler.
+        void setPipeAudioInput(bool enabled, double sampleRate);
+        void writePipeAudio(const float *pressure, int count);
+        bool hasPipeAudio() const { return m_pipeEnabled; }
+        double getPipeAudioRate() const { return m_pipeEnabled ? m_pipeStep * m_audioSampleRate : 0.0; }
+
     //protected:
         ButterworthLowPassFilter<float> m_antialiasing;
         LevelingFilter m_levelingFilter;
@@ -132,6 +147,19 @@ class Synthesizer {
 
         RingBuffer<int16_t> m_audioBuffer;
         int m_audioBufferSize;
+
+        // Pipe sound (see setPipeAudioInput).
+        static constexpr int PipeTaps = 24;       // each side of the resampling kernel
+        static constexpr int PipePhases = 512;
+        bool m_pipeEnabled = false;
+        double m_pipeStep = 1.0;                  // input samples per output sample
+        double m_pipePos = 0.0;                   // next output position in m_pipeHistory
+        std::vector<float> m_pipeHistory;
+        std::vector<float> m_pipeKernel;          // (PipePhases + 1) x (2 PipeTaps)
+        RingBuffer<float> m_pipeAudio;
+        std::vector<float> m_pipeTransfer;
+        double m_pipeEnvelope = 0.0;
+        double m_pipeRelease = 1.0;
 
         float m_inputSampleRate;
         float m_audioSampleRate;
