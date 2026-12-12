@@ -1,9 +1,12 @@
 #include "../include/pipe_solver.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <immintrin.h>
+#include <intrin.h>
 
 // Port of the workspace prototype pipesolve (Xan & Claude); see pipe_solver.h.
 
@@ -59,7 +62,8 @@ void PipeSolver::initialize(const Parameters &params) {
         s.WL = s.W; s.WR = s.W;
         s.F.assign(s.N + 4, Cons{ 0, 0, 0 });
         s.C.assign(s.N + 4, 0.0);
-        s.mu.assign(s.N + 4, 1.8e-5);
+        s.mu.assign(s.N + 4, 1.0 / 1.8e-5);          // stores 1 / viscosity
+        s.IR.assign(s.N + 4, 0.0);
         s.uMean.assign(s.N + 4, 0.0);
         s.wValid = false;
     }
@@ -155,10 +159,10 @@ PipeSolver::Cons PipeSolver::hllc(const Prim &L, const Prim &R, double cL, doubl
 }
 
 double PipeSolver::slope(double a, double b) const {
-    if (a * b <= 0) return 0.0;
-    if (!m_params.mcLimiter) return 2 * a * b / (a + b);                        // van Leer
-    const double s = (a > 0) ? 1.0 : -1.0;                                       // MC
-    return s * std::min(std::min(2 * std::abs(a), 2 * std::abs(b)), 0.5 * std::abs(a + b));
+    if (!m_params.mcLimiter) return (a * b <= 0) ? 0.0 : 2 * a * b / (a + b);   // van Leer
+    // MC, written without branches (select instead of jumps).
+    const double m = std::min(std::min(2 * std::abs(a), 2 * std::abs(b)), 0.5 * std::abs(a + b));
+    return (a * b > 0) ? std::copysign(m, a) : 0.0;
 }
 
 // f(Re) table indexed by the bits of Re: binary exponent 0..25 and the top 5 mantissa
@@ -191,7 +195,7 @@ void PipeSolver::updateViscosity() {
         for (int i = 2; i <= s.N + 1; ++i) {
             const Prim w = toPrim(s.Q[i]);
             const double T = w.p / (w.r * m_R);
-            s.mu[i] = 1.716e-5 * (T * std::sqrt(T) / (273.15 * std::sqrt(273.15))) * (273.15 + 110.4) / (T + 110.4);
+            s.mu[i] = (T + 110.4) / (1.716e-5 * (T * std::sqrt(T) / (273.15 * std::sqrt(273.15))) * (273.15 + 110.4));
         }
     }
 }
@@ -221,7 +225,7 @@ double PipeSolver::maxSignalSpeed() const {
 
 void PipeSolver::refreshPrimitives(Segment &s) {
     if (!s.wValid) {
-        for (int i = 2; i <= s.N + 1; ++i) { s.W[i] = toPrim(s.Q[i]); s.C[i] = soundSpeed(s.W[i]); }
+        for (int i = 2; i <= s.N + 1; ++i) { s.W[i] = toPrim(s.Q[i]); s.C[i] = soundSpeed(s.W[i]); s.IR[i] = 1.0 / s.W[i].r; }
     }
     s.wValid = false;
     s.leftSet = s.rightSet = false;
@@ -323,8 +327,238 @@ void PipeSolver::closedEnd(Segment &s, bool head) {
     else { s.W[s.N + 2] = mirror(s.W[s.N + 1]); s.W[s.N + 3] = mirror(s.W[s.N]); }
 }
 
+bool PipeSolver::s_stageProf = false;
+
+bool PipeSolver::cpuHasAvx2() {
+    int r[4];
+    __cpuid(r, 0);
+    if (r[0] < 7) return false;
+    __cpuid(r, 1);
+    const bool osxsave = (r[2] & (1 << 27)) != 0, avx = (r[2] & (1 << 28)) != 0;
+    if (!osxsave || !avx) return false;
+    if ((_xgetbv(0) & 6) != 6) return false;           // OS saves the YMM state
+    __cpuidex(r, 7, 0);
+    return (r[1] & (1 << 5)) != 0;                     // AVX2
+}
+
+bool PipeSolver::s_simd = PipeSolver::cpuHasAvx2();
+
+// Friction, heat, primitives and sound speed for interior cells from i0 on, 4 at a time (plain
+// segments, per-cell friction). Mirrors the scalar loop in finishStep() bit for bit, including the
+// friction-table lookup (frictionFactor) done with 64-bit integer ops and a gather. Returns the first
+// cell not done (the scalar loop finishes the rest).
+int PipeSolver::frictionSimd(Segment &s, double dt, int i0, double &smax) {
+    const int last = s.N + 1;
+    const double d = s.diameter, kf = dt / (2 * d), kh = dt * 4 / d;
+    const double gm1 = m_gamma - 1, invRgas = 1.0 / m_R;
+    const double Tw = m_params.wallTemperature, hf = m_params.heatFloor, cpv = cp();
+    const __m256d vgm1 = _mm256_set1_pd(gm1), vinvR = _mm256_set1_pd(invRgas), half = _mm256_set1_pd(0.5);
+    const __m256d one = _mm256_set1_pd(1.0), vd = _mm256_set1_pd(d), vkf = _mm256_set1_pd(kf), vkh = _mm256_set1_pd(kh);
+    const __m256d c0125 = _mm256_set1_pd(0.125), vcp = _mm256_set1_pd(cpv), vhf = _mm256_set1_pd(hf), vTw = _mm256_set1_pd(Tw);
+    const __m256d vg = _mm256_set1_pd(m_gamma), vfloor = _mm256_set1_pd(m_pFloor), rmin = _mm256_set1_pd(1e-6);
+    const __m256d sign = _mm256_set1_pd(-0.0);
+    const double *tab = m_fTable.data();
+    const long long tabLast = (long long)m_fTable.size() - 2;
+    const __m256d tab0 = _mm256_set1_pd(m_fTable.front()), tabBack = _mm256_set1_pd(m_fTable.back());
+    const __m256i mask11 = _mm256_set1_epi64x(0x7FF), bias = _mm256_set1_epi64x(1023);
+    const __m256i mant = _mm256_set1_epi64x((1ll << 52) - 1), low47 = _mm256_set1_epi64x((1ll << 47) - 1);
+    const __m256i octs = _mm256_set1_epi64x(FrictionOctaves - 1), zeroI = _mm256_setzero_si256();
+    const __m256i lastI = _mm256_set1_epi64x(tabLast), magic = _mm256_set1_epi64x(0x4330000000000000ll);
+    const __m256d two52 = _mm256_set1_pd(4503599627370496.0), inv47 = _mm256_set1_pd(1.0 / (double)(1ull << 47));
+    __m256d vmax = _mm256_set1_pd(smax);
+    int i = i0;
+    for (; i + 3 <= last; i += 4) {
+        Cons *q = &s.Q[i];
+        __m256d r = _mm256_set_pd(q[3].r, q[2].r, q[1].r, q[0].r);
+        __m256d m = _mm256_set_pd(q[3].m, q[2].m, q[1].m, q[0].m);
+        __m256d E = _mm256_set_pd(q[3].E, q[2].E, q[1].E, q[0].E);
+        r = _mm256_blendv_pd(r, rmin, _mm256_cmp_pd(r, rmin, _CMP_LT_OQ));                // std::max(r, 1e-6)
+        const __m256d ir = _mm256_div_pd(one, r);
+        const __m256d u0 = _mm256_mul_pd(m, ir);
+        const __m256d T = _mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(vgm1, _mm256_sub_pd(E, _mm256_mul_pd(_mm256_mul_pd(half, m), u0))), ir), vinvR);
+        const __m256d au = _mm256_andnot_pd(sign, u0);
+        // frictionFactor(r * au * d * mu)
+        const __m256d Re = _mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(r, au), vd), _mm256_loadu_pd(&s.mu[i]));
+        const __m256d low = _mm256_cmp_pd(Re, one, _CMP_NGT_UQ);                               // !(Re > 1)
+        const __m256i bits = _mm256_castpd_si256(Re);
+        const __m256i e = _mm256_sub_epi64(_mm256_and_si256(_mm256_srli_epi64(bits, 52), mask11), bias);
+        const __m256d high = _mm256_castsi256_pd(_mm256_cmpgt_epi64(e, octs));                // e >= FrictionOctaves
+        const __m256i mb = _mm256_and_si256(bits, mant);
+        __m256i idx = _mm256_add_epi64(_mm256_slli_epi64(e, 5), _mm256_srli_epi64(mb, 47));
+        idx = _mm256_blendv_epi8(idx, zeroI, _mm256_cmpgt_epi64(zeroI, idx));
+        idx = _mm256_blendv_epi8(idx, lastI, _mm256_cmpgt_epi64(idx, lastI));
+        const __m256d t = _mm256_mul_pd(_mm256_sub_pd(_mm256_castsi256_pd(_mm256_or_si256(_mm256_and_si256(mb, low47), magic)), two52), inv47);
+        const __m256d f0 = _mm256_i64gather_pd(tab, idx, 8), f1 = _mm256_i64gather_pd(tab + 1, idx, 8);
+        __m256d fD = _mm256_add_pd(_mm256_mul_pd(f0, _mm256_sub_pd(one, t)), _mm256_mul_pd(f1, t));
+        fD = _mm256_blendv_pd(fD, tabBack, high);
+        fD = _mm256_blendv_pd(fD, tab0, low);
+        m = _mm256_div_pd(m, _mm256_add_pd(one, _mm256_mul_pd(_mm256_mul_pd(vkf, fD), au)));
+        const __m256d heat = _mm256_add_pd(_mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(fD, c0125), r), vcp), au), vhf);
+        E = _mm256_add_pd(E, _mm256_mul_pd(_mm256_mul_pd(vkh, heat), _mm256_sub_pd(vTw, T)));
+        const __m256d u = _mm256_mul_pd(m, ir);
+        __m256d p = _mm256_mul_pd(vgm1, _mm256_sub_pd(E, _mm256_mul_pd(_mm256_mul_pd(half, m), u)));
+        const __m256d fl = _mm256_cmp_pd(p, vfloor, _CMP_LT_OQ);
+        p = _mm256_blendv_pd(p, vfloor, fl);
+        // floored cells: q = toCons(w) -> m = r u, E = p / (g - 1) + 0.5 r u u
+        m = _mm256_blendv_pd(m, _mm256_mul_pd(r, u), fl);
+        E = _mm256_blendv_pd(E, _mm256_add_pd(_mm256_div_pd(p, vgm1), _mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(half, r), u), u)), fl);
+        const __m256d c = _mm256_sqrt_pd(_mm256_mul_pd(_mm256_mul_pd(vg, p), ir));
+        vmax = _mm256_max_pd(vmax, _mm256_add_pd(_mm256_andnot_pd(sign, u), c));
+        alignas(32) double ar[4], am[4], aE[4], au_[4], ap[4], air[4], ac[4];
+        _mm256_store_pd(ar, r); _mm256_store_pd(am, m); _mm256_store_pd(aE, E); _mm256_store_pd(au_, u);
+        _mm256_store_pd(ap, p); _mm256_store_pd(air, ir); _mm256_store_pd(ac, c);
+        for (int j = 0; j < 4; ++j) {
+            q[j] = { ar[j], am[j], aE[j] };
+            s.W[i + j] = { ar[j], au_[j], ap[j] };
+            s.IR[i + j] = air[j];
+            s.C[i + j] = ac[j];
+        }
+    }
+    alignas(32) double mx[4];
+    _mm256_store_pd(mx, vmax);
+    smax = std::max(std::max(mx[0], mx[1]), std::max(mx[2], mx[3]));
+    return i;
+}
+
+// Faces 1..N+2 (reconstruction) and fluxes 1..N+1 of one segment, 4 at a time. Every operation
+// mirrors the scalar code (slope(), the MUSCL-Hancock block and hllc()) in the same order, so the
+// results are the same bit for bit; branches become selects.
+void PipeSolver::reconstructAndFluxSimd(Segment &s, double kk) {
+    const int N = s.N, n = N + 4;
+    for (std::vector<double> *v : { &m_sr, &m_su, &m_sp, &m_sc, &m_sir, &m_lr, &m_lu, &m_lp, &m_rr, &m_ru, &m_rp }) {
+        if ((int)v->size() < n + 4) v->resize(n + 4);
+    }
+    double *R = m_sr.data(), *U = m_su.data(), *P = m_sp.data(), *Cc = m_sc.data(), *IRv = m_sir.data();
+    for (int i = 0; i < n; ++i) {
+        const Prim &w = s.W[i];
+        R[i] = w.r; U[i] = w.u; P[i] = w.p; Cc[i] = s.C[i];
+        IRv[i] = (s.IR[i] > 0) ? s.IR[i] : 1.0 / w.r;
+    }
+    double *LR = m_lr.data(), *LU = m_lu.data(), *LP = m_lp.data();
+    double *RR = m_rr.data(), *RU = m_ru.data(), *RP = m_rp.data();
+    const double g = m_gamma, gm1 = m_gamma - 1;
+
+    const __m256d sign = _mm256_set1_pd(-0.0), zero = _mm256_setzero_pd();
+    const __m256d two = _mm256_set1_pd(2.0), half = _mm256_set1_pd(0.5);
+    const __m256d nkk = _mm256_set1_pd(-kk), vg = _mm256_set1_pd(g), vgm1 = _mm256_set1_pd(gm1);
+    auto vabs = [&](__m256d x) { return _mm256_andnot_pd(sign, x); };
+    auto vslope = [&](__m256d a, __m256d b) {
+        const __m256d m = _mm256_min_pd(_mm256_min_pd(_mm256_mul_pd(two, vabs(a)), _mm256_mul_pd(two, vabs(b))),
+            _mm256_mul_pd(half, vabs(_mm256_add_pd(a, b))));
+        const __m256d cs = _mm256_or_pd(_mm256_andnot_pd(sign, m), _mm256_and_pd(sign, a));
+        return _mm256_and_pd(_mm256_cmp_pd(_mm256_mul_pd(a, b), zero, _CMP_GT_OQ), cs);
+    };
+    auto sslope = [&](double a, double b) {
+        const double m = std::min(std::min(2 * std::abs(a), 2 * std::abs(b)), 0.5 * std::abs(a + b));
+        return (a * b > 0) ? std::copysign(m, a) : 0.0;
+    };
+
+    // Reconstruction, i = 1..N+2.
+    int i = 1;
+    for (; i + 3 <= N + 2; i += 4) {
+        const __m256d r = _mm256_loadu_pd(R + i), u = _mm256_loadu_pd(U + i), p = _mm256_loadu_pd(P + i);
+        const __m256d dr = vslope(_mm256_sub_pd(r, _mm256_loadu_pd(R + i - 1)), _mm256_sub_pd(_mm256_loadu_pd(R + i + 1), r));
+        const __m256d du = vslope(_mm256_sub_pd(u, _mm256_loadu_pd(U + i - 1)), _mm256_sub_pd(_mm256_loadu_pd(U + i + 1), u));
+        const __m256d dp = vslope(_mm256_sub_pd(p, _mm256_loadu_pd(P + i - 1)), _mm256_sub_pd(_mm256_loadu_pd(P + i + 1), p));
+        const __m256d irw = _mm256_loadu_pd(IRv + i);
+        const __m256d evr = _mm256_mul_pd(nkk, _mm256_add_pd(_mm256_mul_pd(u, dr), _mm256_mul_pd(r, du)));
+        const __m256d evu = _mm256_mul_pd(nkk, _mm256_add_pd(_mm256_mul_pd(u, du), _mm256_mul_pd(dp, irw)));
+        const __m256d evp = _mm256_mul_pd(nkk, _mm256_add_pd(_mm256_mul_pd(_mm256_mul_pd(vg, p), du), _mm256_mul_pd(u, dp)));
+        __m256d lr = _mm256_add_pd(_mm256_sub_pd(r, _mm256_mul_pd(half, dr)), evr);
+        __m256d lu = _mm256_add_pd(_mm256_sub_pd(u, _mm256_mul_pd(half, du)), evu);
+        __m256d lp = _mm256_add_pd(_mm256_sub_pd(p, _mm256_mul_pd(half, dp)), evp);
+        __m256d rr = _mm256_add_pd(_mm256_add_pd(r, _mm256_mul_pd(half, dr)), evr);
+        __m256d ru = _mm256_add_pd(_mm256_add_pd(u, _mm256_mul_pd(half, du)), evu);
+        __m256d rp = _mm256_add_pd(_mm256_add_pd(p, _mm256_mul_pd(half, dp)), evp);
+        const __m256d bad = _mm256_or_pd(_mm256_or_pd(_mm256_cmp_pd(lr, zero, _CMP_LE_OQ), _mm256_cmp_pd(lp, zero, _CMP_LE_OQ)),
+            _mm256_or_pd(_mm256_cmp_pd(rr, zero, _CMP_LE_OQ), _mm256_cmp_pd(rp, zero, _CMP_LE_OQ)));
+        lr = _mm256_blendv_pd(lr, r, bad); lu = _mm256_blendv_pd(lu, u, bad); lp = _mm256_blendv_pd(lp, p, bad);
+        rr = _mm256_blendv_pd(rr, r, bad); ru = _mm256_blendv_pd(ru, u, bad); rp = _mm256_blendv_pd(rp, p, bad);
+        _mm256_storeu_pd(LR + i, lr); _mm256_storeu_pd(LU + i, lu); _mm256_storeu_pd(LP + i, lp);
+        _mm256_storeu_pd(RR + i, rr); _mm256_storeu_pd(RU + i, ru); _mm256_storeu_pd(RP + i, rp);
+    }
+    for (; i <= N + 2; ++i) {
+        const double r = R[i], u = U[i], p = P[i];
+        const double dr = sslope(r - R[i - 1], R[i + 1] - r), du = sslope(u - U[i - 1], U[i + 1] - u), dp = sslope(p - P[i - 1], P[i + 1] - p);
+        const double irw = IRv[i];
+        const double evr = -kk * (u * dr + r * du), evu = -kk * (u * du + dp * irw), evp = -kk * (g * p * du + u * dp);
+        LR[i] = r - 0.5 * dr + evr; LU[i] = u - 0.5 * du + evu; LP[i] = p - 0.5 * dp + evp;
+        RR[i] = r + 0.5 * dr + evr; RU[i] = u + 0.5 * du + evu; RP[i] = p + 0.5 * dp + evp;
+        if (LR[i] <= 0 || LP[i] <= 0 || RR[i] <= 0 || RP[i] <= 0) { LR[i] = RR[i] = r; LU[i] = RU[i] = u; LP[i] = RP[i] = p; }
+    }
+
+    // HLLC fluxes, face i between the right state of cell i and the left state of cell i+1.
+    auto vflux = [&](__m256d r, __m256d u, __m256d p, __m256d &fr, __m256d &fm, __m256d &fe, __m256d &E) {
+        E = _mm256_add_pd(_mm256_div_pd(p, vgm1), _mm256_mul_pd(_mm256_mul_pd(_mm256_mul_pd(half, r), u), u));
+        const __m256d ru = _mm256_mul_pd(r, u);
+        fr = ru;
+        fm = _mm256_add_pd(_mm256_mul_pd(ru, u), p);
+        fe = _mm256_mul_pd(u, _mm256_add_pd(E, p));
+    };
+    i = 1;
+    for (; i + 3 <= N + 1; i += 4) {
+        const __m256d Lr = _mm256_loadu_pd(RR + i), Lu = _mm256_loadu_pd(RU + i), Lp = _mm256_loadu_pd(RP + i);
+        const __m256d Rr = _mm256_loadu_pd(LR + i + 1), Ru = _mm256_loadu_pd(LU + i + 1), Rp = _mm256_loadu_pd(LP + i + 1);
+        const __m256d cL = _mm256_loadu_pd(Cc + i), cR = _mm256_loadu_pd(Cc + i + 1);
+        const __m256d a1 = _mm256_sub_pd(Lu, cL), b1 = _mm256_sub_pd(Ru, cR);
+        const __m256d SL = _mm256_blendv_pd(a1, b1, _mm256_cmp_pd(b1, a1, _CMP_LT_OQ));      // std::min(a1, b1)
+        const __m256d a2 = _mm256_add_pd(Lu, cL), b2 = _mm256_add_pd(Ru, cR);
+        const __m256d SR = _mm256_blendv_pd(a2, b2, _mm256_cmp_pd(a2, b2, _CMP_LT_OQ));      // std::max(a2, b2)
+        __m256d fLr, fLm, fLe, EL, fRr, fRm, fRe, ER;
+        vflux(Lr, Lu, Lp, fLr, fLm, fLe, EL);
+        vflux(Rr, Ru, Rp, fRr, fRm, fRe, ER);
+        const __m256d SLmu = _mm256_sub_pd(SL, Lu), SRmu = _mm256_sub_pd(SR, Ru);
+        const __m256d num = _mm256_sub_pd(_mm256_add_pd(_mm256_sub_pd(Rp, Lp), _mm256_mul_pd(_mm256_mul_pd(Lr, Lu), SLmu)),
+            _mm256_mul_pd(_mm256_mul_pd(Rr, Ru), SRmu));
+        const __m256d den = _mm256_sub_pd(_mm256_mul_pd(Lr, SLmu), _mm256_mul_pd(Rr, SRmu));
+        const __m256d Sm = _mm256_div_pd(num, den);
+        auto star = [&](__m256d Wr, __m256d Wu, __m256d Wp, __m256d S, __m256d Fr, __m256d Fm, __m256d Fe, __m256d E,
+                        __m256d &or_, __m256d &om, __m256d &oe) {
+            const __m256d qr = Wr, qm = _mm256_mul_pd(Wr, Wu), qE = E;
+            const __m256d Smu = _mm256_sub_pd(S, Wu);
+            const __m256d f = _mm256_div_pd(_mm256_mul_pd(Wr, Smu), _mm256_sub_pd(S, Sm));
+            const __m256d qsr = f, qsm = _mm256_mul_pd(f, Sm);
+            const __m256d inner = _mm256_add_pd(_mm256_div_pd(qE, Wr),
+                _mm256_mul_pd(_mm256_sub_pd(Sm, Wu), _mm256_add_pd(Sm, _mm256_div_pd(Wp, _mm256_mul_pd(Wr, Smu)))));
+            const __m256d qsE = _mm256_mul_pd(f, inner);
+            or_ = _mm256_add_pd(Fr, _mm256_mul_pd(S, _mm256_sub_pd(qsr, qr)));
+            om = _mm256_add_pd(Fm, _mm256_mul_pd(S, _mm256_sub_pd(qsm, qm)));
+            oe = _mm256_add_pd(Fe, _mm256_mul_pd(S, _mm256_sub_pd(qsE, qE)));
+        };
+        __m256d sLr, sLm, sLe, sRr, sRm, sRe;
+        star(Lr, Lu, Lp, SL, fLr, fLm, fLe, EL, sLr, sLm, sLe);
+        star(Rr, Ru, Rp, SR, fRr, fRm, fRe, ER, sRr, sRm, sRe);
+        const __m256d mSL = _mm256_cmp_pd(SL, zero, _CMP_GE_OQ), mSR = _mm256_cmp_pd(SR, zero, _CMP_LE_OQ);
+        const __m256d mSm = _mm256_cmp_pd(Sm, zero, _CMP_GE_OQ);
+        __m256d Fr = _mm256_blendv_pd(sRr, sLr, mSm), Fm = _mm256_blendv_pd(sRm, sLm, mSm), Fe = _mm256_blendv_pd(sRe, sLe, mSm);
+        Fr = _mm256_blendv_pd(Fr, fRr, mSR); Fm = _mm256_blendv_pd(Fm, fRm, mSR); Fe = _mm256_blendv_pd(Fe, fRe, mSR);
+        Fr = _mm256_blendv_pd(Fr, fLr, mSL); Fm = _mm256_blendv_pd(Fm, fLm, mSL); Fe = _mm256_blendv_pd(Fe, fLe, mSL);
+        alignas(32) double tr[4], tm[4], te[4];
+        _mm256_store_pd(tr, Fr); _mm256_store_pd(tm, Fm); _mm256_store_pd(te, Fe);
+        for (int j = 0; j < 4; ++j) s.F[i + j] = { tr[j], tm[j], te[j] };
+    }
+    for (; i <= N + 1; ++i) {
+        s.F[i] = hllc(Prim{ RR[i], RU[i], RP[i] }, Prim{ LR[i + 1], LU[i + 1], LP[i + 1] }, Cc[i], Cc[i + 1]);
+    }
+}
+double PipeSolver::s_stageTime[6] = { 0 };
+
+namespace {
+    using StageClock = std::chrono::steady_clock;
+    inline StageClock::time_point stageNow() { return PipeSolver::s_stageProf ? StageClock::now() : StageClock::time_point(); }
+    inline void stageAdd(int i, StageClock::time_point &t0) {
+        if (!PipeSolver::s_stageProf) return;
+        const StageClock::time_point t1 = StageClock::now();
+        PipeSolver::s_stageTime[i] += std::chrono::duration<double>(t1 - t0).count();
+        t0 = t1;
+    }
+}
+
 void PipeSolver::prepareAdvance() {
-    if (++m_sinceViscosity >= 2) { updateViscosity(); m_sinceViscosity = 0; }
+    StageClock::time_point st = stageNow();
+    // (Viscosity follows the temperature, which changes slowly; refreshed every 8th advance.)
+    if (++m_sinceViscosity >= 8) { updateViscosity(); m_sinceViscosity = 0; }
+    stageAdd(5, st);
     if (m_lastMaxSpeed <= 0) m_lastMaxSpeed = maxSignalSpeed();
 }
 
@@ -335,12 +569,14 @@ double PipeSolver::maxStableDt() const {
 }
 
 void PipeSolver::beginStep(double dt) {
+    StageClock::time_point st = stageNow();
     const size_t S = m_seg.size();
     for (Segment &s : m_seg) refreshPrimitives(s);
     if (m_params.head != End::External) closedEnd(m_seg.front(), true);   // inlet and dead end: wall
     for (size_t k = 0; k + 1 < S; ++k) junction(m_seg[k], m_seg[k + 1]);
     if (m_params.tail == End::Outlet) outletBoundary(m_seg.back(), dt);
     else if (m_params.tail == End::Closed) closedEnd(m_seg.back(), false);
+    stageAdd(0, st);
 }
 
 PipeSolver::EndState PipeSolver::endState(bool head) const {
@@ -367,10 +603,16 @@ double PipeSolver::finishStep(double dt, double mdotIn, double hIn) {
 
     const double g = m_gamma;
     double volumeFlux = 0;
+    StageClock::time_point st = stageNow();
     for (size_t k = 0; k < S; ++k) {
         Segment &s = m_seg[k];
         const int N = s.N;
         const double kk = dt / (2 * s.dx);
+        if (s_simd && m_params.mcLimiter) {
+            reconstructAndFluxSimd(s, kk);
+            stageAdd(2, st);
+        }
+        else {
         // MUSCL-Hancock: limited slopes, half-step evolution of the face values.
         for (int i = 1; i <= N + 2; ++i) {
             const Prim &w = s.W[i];
@@ -378,15 +620,19 @@ double PipeSolver::finishStep(double dt, double mdotIn, double hIn) {
                 slope(w.r - s.W[i - 1].r, s.W[i + 1].r - w.r),
                 slope(w.u - s.W[i - 1].u, s.W[i + 1].u - w.u),
                 slope(w.p - s.W[i - 1].p, s.W[i + 1].p - w.p) };
+            const double irw = (s.IR[i] > 0) ? s.IR[i] : 1.0 / w.r;
             const Prim ev = {
                 -kk * (w.u * d.r + w.r * d.u),
-                -kk * (w.u * d.u + d.p / w.r),
+                -kk * (w.u * d.u + d.p * irw),
                 -kk * (g * w.p * d.u + w.u * d.p) };
             s.WL[i] = { w.r - 0.5 * d.r + ev.r, w.u - 0.5 * d.u + ev.u, w.p - 0.5 * d.p + ev.p };
             s.WR[i] = { w.r + 0.5 * d.r + ev.r, w.u + 0.5 * d.u + ev.u, w.p + 0.5 * d.p + ev.p };
             if (s.WL[i].r <= 0 || s.WL[i].p <= 0 || s.WR[i].r <= 0 || s.WR[i].p <= 0) { s.WL[i] = w; s.WR[i] = w; }
         }
+        stageAdd(1, st);
         for (int i = 1; i <= N + 1; ++i) s.F[i] = hllc(s.WR[i], s.WL[i + 1], s.C[i], s.C[i + 1]);
+        stageAdd(2, st);
+        }
         if (k == 0 && m_params.head != End::External) s.F[1] = { 0, s.W[2].p, 0 };   // wall flux at the head
         else if (s.leftSet) s.F[1] = s.leftFlux;
         if (k + 1 == S && m_params.tail == End::Closed) s.F[N + 1] = { 0, s.W[N + 1].p, 0 };
@@ -431,6 +677,7 @@ double PipeSolver::finishStep(double dt, double mdotIn, double hIn) {
         }
     }
 
+    stageAdd(3, st);
     // Wall friction (semi-implicit) and heat, section losses, positivity, signal speed.
     const bool perCell = m_params.roughness >= 0;
     const double cpv = cp();
@@ -438,14 +685,22 @@ double PipeSolver::finishStep(double dt, double mdotIn, double hIn) {
     for (Segment &s : m_seg) {
         const double d = s.diameter, kf = dt / (2 * d), kh = dt * 4 / d;
         const bool extra = s.sigA > 0 || s.sigL > 0 || s.zetaPerLength > 0;
-        for (int i = 2; i <= s.N + 1; ++i) {
-            s.Q[i].r = std::max(s.Q[i].r, 1e-6);
-            Prim w = toPrim(s.Q[i]);
-            const double T = w.p / (w.r * m_R);
-            const double au = std::abs(w.u);
-            const double fD = perCell ? frictionFactor(w.r * au * d / s.mu[i]) : m_params.friction;
+        const double gm1 = m_gamma - 1, invRgas = 1.0 / m_R;
+        const double Tw = m_params.wallTemperature, hf = m_params.heatFloor;
+        int i = 2;
+        if (s_simd && perCell && !extra) {
+            i = frictionSimd(s, dt, i, smax);
+        }
+        for (; i <= s.N + 1; ++i) {
+            Cons &q = s.Q[i];
+            q.r = std::max(q.r, 1e-6);
+            const double ir = 1.0 / q.r;                 // one division per cell for the state
+            const double u0 = q.m * ir;
+            const double T = gm1 * (q.E - 0.5 * q.m * u0) * ir * invRgas;
+            const double au = std::abs(u0);
+            const double fD = perCell ? frictionFactor(q.r * au * d * s.mu[i]) : m_params.friction;
             if (!extra) {
-                s.Q[i].m /= 1 + kf * fD * au;
+                q.m /= 1 + kf * fD * au;
             }
             else {
                 // Wall friction + section loss (quadratic) and linear resistance.
@@ -458,16 +713,19 @@ double PipeSolver::finishStep(double dt, double mdotIn, double hIn) {
                     s.uMean[i] += (dt / (0.02 + dt)) * (un - s.uMean[i]);   // 20 ms local mean
                 }
             }
-            s.Q[i].E += kh * (fD * 0.125 * w.r * cpv * au + m_params.heatFloor) * (m_params.wallTemperature - T);
-            w = toPrim(s.Q[i]);
-            if (w.p < m_pFloor) { w.p = m_pFloor; s.Q[i] = toCons(w); }
+            q.E += kh * (fD * 0.125 * q.r * cpv * au + hf) * (Tw - T);
+            Prim w = { q.r, q.m * ir, 0.0 };
+            w.p = gm1 * (q.E - 0.5 * q.m * w.u);
+            if (w.p < m_pFloor) { w.p = m_pFloor; q = toCons(w); }
             s.W[i] = w;
-            s.C[i] = soundSpeed(w);
+            s.IR[i] = ir;
+            s.C[i] = std::sqrt(m_gamma * w.p * ir);
             smax = std::max(smax, std::abs(w.u) + s.C[i]);
         }
         s.wValid = true;
     }
     m_lastMaxSpeed = smax;
+    stageAdd(4, st);
     ++m_steps;
     return volumeFlux;
 }

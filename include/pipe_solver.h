@@ -120,6 +120,18 @@ class PipeSolver {
         // (negative = drawn in from the surrounding), reset on reading.
         double takeOutletMass() { const double m = m_outMass; m_outMass = 0; return m; }
         double takeOutletEnergy() { const double e = m_outEnergy; m_outEnergy = 0; return e; }
+
+        // Stage timers for the real-time study (pipetest bench): 0 begin (boundaries, junctions),
+        // 1 reconstruction, 2 Riemann fluxes, 3 update + head source, 4 friction/heat/primitives,
+        // 5 viscosity refresh [s]. Off unless s_stageProf is set.
+        static bool s_stageProf;
+        static double s_stageTime[6];
+
+        // AVX2 path for the face reconstruction and the HLLC fluxes (Xan & Claude, 2d): same
+        // arithmetic in the same order as the scalar code, 4 faces at a time. On by default when
+        // the CPU has AVX2; the scalar path stays as the reference and the fallback.
+        static bool s_simd;
+        static bool cpuHasAvx2();
         double totalMass() const;
         double totalEnergy() const;
 
@@ -131,7 +143,7 @@ class PipeSolver {
             std::vector<Cons> Q;         // per volume; 2..N+1 interior, 2 ghosts per side
             std::vector<Prim> W, WL, WR;
             std::vector<Cons> F;         // F[i] = flux per area between cell i and i+1
-            std::vector<double> C, mu, uMean;
+            std::vector<double> C, mu, uMean, IR;     // mu holds 1/viscosity; IR = 1/density (interior)
             bool wValid = false;
             bool leftSet = false, rightSet = false;   // boundary face fluxes set by a junction
             Cons leftFlux{ 0, 0, 0 }, rightFlux{ 0, 0, 0 };
@@ -142,6 +154,10 @@ class PipeSolver {
         Cons flux(const Prim &w) const;
         double soundSpeed(const Prim &w) const;
         Cons hllc(const Prim &L, const Prim &R, double cL, double cR) const;
+        void reconstructAndFluxSimd(Segment &s, double kk);
+        int frictionSimd(Segment &s, double dt, int i0, double &smax);
+        // Scratch for the AVX2 path (struct of arrays).
+        std::vector<double> m_sr, m_su, m_sp, m_sc, m_sir, m_lr, m_lu, m_lp, m_rr, m_ru, m_rp;
         double slope(double a, double b) const;
         double frictionFactor(double Re) const;
         void buildFrictionTable();
