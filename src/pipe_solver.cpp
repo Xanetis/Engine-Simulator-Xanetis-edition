@@ -394,6 +394,8 @@ double PipeSolver::finishStep(double dt, double mdotIn, double hIn) {
         if (k + 1 == S && m_params.tail == End::Outlet) {
             const double rhoUp = (s.F[N + 1].r >= 0) ? s.W[N + 1].r : s.W[N + 2].r;
             volumeFlux = s.F[N + 1].r * s.area / rhoUp;
+            m_outMass += s.F[N + 1].r * s.area * dt;
+            m_outEnergy += s.F[N + 1].E * s.area * dt;
         }
         const double c = dt / s.dx;
         for (int i = 2; i <= N + 1; ++i) {

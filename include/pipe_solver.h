@@ -112,6 +112,14 @@ class PipeSolver {
         void setCell(int i, const Prim &w);
         double getCellArea(int i) const;
         double ambientDensity() const { return m_pAmb / (287.0 * m_TAmb); }
+
+        // Outlet end in a varying surrounding (Xan & Claude, intake runners: the open end sits in
+        // the plenum): set its pressure and temperature before each step.
+        void setAmbient(double pressure, double temperature) { m_pAmb = pressure; m_TAmb = temperature; }
+        // Mass [kg] and total energy [J] that left through the outlet end since the last call
+        // (negative = drawn in from the surrounding), reset on reading.
+        double takeOutletMass() { const double m = m_outMass; m_outMass = 0; return m; }
+        double takeOutletEnergy() { const double e = m_outEnergy; m_outEnergy = 0; return e; }
         double totalMass() const;
         double totalEnergy() const;
 
@@ -151,6 +159,7 @@ class PipeSolver {
         Parameters m_params;
         double m_gamma = 1.35, m_R = 287.0;
         double m_pAmb = 101325.0, m_TAmb = 293.15;
+        double m_outMass = 0, m_outEnergy = 0;
         double m_pFloor = 100.0;
         double m_baseDiameter = 0.0635;
 
