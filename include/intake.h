@@ -76,6 +76,13 @@ class Intake : public Part {
         double &runnerSlugN(int chamber) { return m_slugN[chamber]; }
         GasSystem::Mix &runnerSlugMix(int chamber) { return m_slugMix[chamber]; }
         double &runnerLastInflow(int chamber) { return m_lastInflow[chamber]; }
+        // Between the coupling phase and the pipe-step phase (Xan & Claude, threads): what the
+        // port pushed into the pipe this step and its temperature, and what the pipe's open end
+        // exchanged with the plenum (applied at the next coupling: the plenum changes on the main
+        // thread meanwhile).
+        struct RunnerPhase { double mIn = 0, portT = 0, dm = 0, dE = 0, pipeN = 0; bool pending = false; };
+        RunnerPhase &runnerPhase(int chamber) { return m_phase[chamber]; }
+        double m_ambientP = 0, m_ambientT = 0;   // plenum state for this step's pipe steps
 
         // Absolute pressure of the air upstream of the throttle (1 atm = no boost).
         inline double getInletPressure() const { return m_inletPressure; }
@@ -117,6 +124,7 @@ class Intake : public Part {
         std::vector<PipeSolver *> m_runnerPipes;
         std::vector<double> m_slugN, m_lastInflow;
         std::vector<GasSystem::Mix> m_slugMix;
+        std::vector<RunnerPhase> m_phase;
 };
 
 #endif /* ATG_ENGINE_SIM_INTAKE_H */

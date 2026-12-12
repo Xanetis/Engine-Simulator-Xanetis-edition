@@ -69,6 +69,7 @@ void Intake::buildRunnerPipe(int chamber, double length, double area) {
         m_slugN.resize(chamber + 1, 0.0);
         m_lastInflow.resize(chamber + 1, 0.0);
         m_slugMix.resize(chamber + 1, GasSystem::Mix());
+        m_phase.resize(chamber + 1);
     }
     PipeSolver::Parameters p;
     p.length = std::max(0.05, length);

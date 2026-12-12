@@ -60,6 +60,18 @@ class PistonEngineSimulator : public Simulator {
         // head, solved together against the pipe-end response p = p0 + (c/A)(mdot - mdot_prev).
         void couplePipeRunners(ExhaustSystem *exhaust, double dt);
         void coupleIntakeRunners(Intake *intake, double dt);
+        void advanceIntakeRunners(Intake *intake, double dt);
+
+    public:
+        // Pipe work as tasks (Xan & Claude, 2d R5): every exhaust system with a pipe and every
+        // intake with runner pipes. Phase 1 (couple) needs this step's valve flows and must end
+        // before the next step's valve flows; phase 2 (advance) only touches the task's pipes and
+        // runs, on worker threads, while the main thread does the next step's valve flows.
+        struct PipeTask { ExhaustSystem *exhaust = nullptr; Intake *intake = nullptr; };
+        int pipeTaskCount() const { return (int)m_pipeTasks.size(); }
+        void pipeCouple(int task, double dt);
+        void pipeAdvance(int task, double dt);
+        int pipeThreadCount() const;
 
     protected:
         DelayFilter *m_delayFilters;
@@ -87,6 +99,10 @@ class PistonEngineSimulator : public Simulator {
         int m_fluidSimulationSteps;
         int m_pipeCount = 0;   // exhaust systems with pipe gas dynamics (Xan & Claude)
         double m_pipeLastRpm = 0, m_pipeRpmRate = 0, m_pipeOverrun = 0;
+        std::vector<PipeTask> m_pipeTasks;
+        class PipeWorkers *m_pipeWorkers = nullptr;
+        void startPipeWorkers();
+        void stopPipeWorkers();
 };
 
 #endif /* ATG_ENGINE_SIM_PISTON_ENGINE_SIMULATOR_H */
