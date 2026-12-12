@@ -146,11 +146,14 @@ model, engines with very high rpm and long valve overlap (the included "Zero") s
 low-power state with `physics: 2` (ATG's very late combustion makes the exhaust pulses 3-5x too strong); the
 realistic cylinder model reduces it a lot.
 
-Performance: the pipe solver runs its hot loops with AVX2 (same results as the scalar fallback, bit for bit), the
+Performance: the pipe solver runs its hot loops with AVX2: fluxes, friction and primitives in single precision, 8
+cells at a time, while the cell state (mass, momentum, energy) stays double, so mass and energy remain exactly
+conserved (vs all-double: pressure within 0.05 Pa, sound difference ~85 dB down; `ESPIPEF32=0` = all double,
+the same results bit for bit as the scalar fallback on CPUs without AVX2), the
 main pipes of a network use 3 cm cells (primaries 1.5 cm), and the pipes run on worker threads, pipelined with the
 cylinders' valve flows (results identical to a single-threaded run; `ESPIPETHREADS=<n>`, 0 = no threads). Main
-thread load for real time on a Ryzen 7 5800X3D: GS500E model 1 with its 2-1 pipe ~45% of a core, the 426 Hemi model 1
-with 4-1 exhaust and intake pipes ~102% (not quite real time yet).
+thread load for real time on a Ryzen 7 5800X3D: GS500E model 1 with its 2-1 pipe ~41% of a core, the 426 Hemi model 1
+with 4-1 exhaust and intake pipes ~96%.
 
 Pipe sound: the tailpipe radiates as a monopole (pressure 1 m away from the volume flux out of the pipe end, summed
 over the exhausts). In the app, **P** switches the sound between the synthesizer (ATG's impulse responses driven by

@@ -131,6 +131,9 @@ class PipeSolver {
         // arithmetic in the same order as the scalar code, 4 faces at a time. On by default when
         // the CPU has AVX2; the scalar path stays as the reference and the fallback.
         static bool s_simd;
+        // Reconstruction and HLLC fluxes in single precision, 8 faces at a time (AVX2 only; the
+        // state stays double, so mass and energy stay conserved exactly). ESPIPEF32=0 disables.
+        static bool s_f32;
         static bool cpuHasAvx2();
         double totalMass() const;
         double totalEnergy() const;
@@ -145,6 +148,10 @@ class PipeSolver {
             std::vector<Cons> F;         // F[i] = flux per area between cell i and i+1
             std::vector<double> C, mu, uMean, IR;     // mu holds 1/viscosity; IR = 1/density (interior)
             bool wValid = false;
+            // Single-precision copy of the primitives (r, u, p, c, 1/r) for the f32 kernels; valid
+            // for the interior cells when fValid (the end cells also have exact doubles in W, C, IR).
+            std::vector<float> fr, fu, fp, fc, fir;
+            bool fValid = false;
             bool leftSet = false, rightSet = false;   // boundary face fluxes set by a junction
             Cons leftFlux{ 0, 0, 0 }, rightFlux{ 0, 0, 0 };
         };
@@ -155,9 +162,13 @@ class PipeSolver {
         double soundSpeed(const Prim &w) const;
         Cons hllc(const Prim &L, const Prim &R, double cL, double cR) const;
         void reconstructAndFluxSimd(Segment &s, double kk);
+        void reconstructAndFluxF32(Segment &s, double kk);
+        int frictionF32(Segment &s, double dt, int i0, double &smax);
+        std::vector<float> m_fTableF;
         int frictionSimd(Segment &s, double dt, int i0, double &smax);
         // Scratch for the AVX2 path (struct of arrays).
         std::vector<double> m_sr, m_su, m_sp, m_sc, m_sir, m_lr, m_lu, m_lp, m_rr, m_ru, m_rp;
+        std::vector<float> m_f[14];   // single-precision scratch (see reconstructAndFluxF32)
         double slope(double a, double b) const;
         double frictionFactor(double Re) const;
         void buildFrictionTable();

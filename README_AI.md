@@ -82,7 +82,13 @@ Engines are written in the `.mr` script language (piranha); library in `es/`, en
   must not read anything the main thread writes meanwhile (hence `latchPipeTurbulenceScale`, the plenum state
   recorded by `settleIntakePlenum` after `waitIntakeDone`); profiling counters only on the main thread.
   `PipeSolver` AVX2 kernels (`reconstructAndFluxSimd`, `frictionSimd`) mirror the scalar code operation by
-  operation: `pipetest simdcheck` must report 0 differing cells. Network main pipes default to 3 cm cells
+  operation: `pipetest simdcheck` must report 0 differing cells. Default on AVX2 is the single-precision path
+  (`s_f32`, `ESPIPEF32=0` off): `reconstructAndFluxF32` + `frictionF32` keep a float mirror of the primitives per
+  segment (`fr/fu/fp/fc/fir`, `fValid`), interior face fluxes stay float (finishStep's update reads them), end
+  faces and the two end cells per side are exact double (boundaries, junctions, couplings read W/C/IR there; the
+  interior W is stale in this mode). MXCSR FTZ/DAZ only inside the f32 kernels (`FtzScope`). Store forwarding:
+  load AoS state with `_mm256_set_pd`, never scalar-store-then-vector-load. `pipetest f32check` = error vs double.
+  `ESCYLSUB=k` (experiment): valve flows every k-th fluid step. Network main pipes default to 3 cm cells
   (`ESPIPEDXMAIN` overrides). Coupling solve: derivative-guided first bracket + Illinois, tolerance 1e-6 kg/s
   (`ESCOUPLETOL`). `ESPROF=1` in eshead prints the breakdown. Model 1 starts primed (`Intake::carburettedMix`).
 - Pipe sound in the app (R6): `PistonEngineSimulator::collectPipeAudio()` (in `endFrame`, after the workers are
